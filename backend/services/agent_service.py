@@ -6,6 +6,9 @@ import uuid
 from collections import deque
 from typing import Callable, Optional, Dict
 
+from services import agentfs_service
+from consts.const import AGENTFS_URL
+
 from fastapi import Header, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from nexent.core.agents.run_agent import agent_run
@@ -77,6 +80,76 @@ from utils.llm_utils import call_llm_for_system_prompt
 from utils.monitoring import monitoring_manager
 
 logger = logging.getLogger(__name__)
+
+
+# -------------------------------------------------------------
+# AgentFS runtime token injection helpers (spec §4.3)
+# -------------------------------------------------------------
+
+
+def _interpolate(tpl: str, *, user_id: str, agent_id: str,
+                 active_ws: Optional[str]) -> str:
+    """Substitute well-known placeholders in a workspace path template."""
+    return (tpl.replace("{user_id}", user_id)
+               .replace("{agent_id}", agent_id)
+               .replace("{active_ws}", active_ws or ""))
+
+
+def _build_agent_env(*, user_id: str, agent_id: str,
+                     workspace_id: Optional[str],
+                     agent_config,
+                     tenant: str) -> dict:
+    """Build environment variables to inject into the agent runtime.
+
+    If the agent config carries a `workspace` section with required=True,
+    derive a short-lived agent_token via the AgentFS sidecar and return
+    AGENTFS_URL / AGENTFS_TENANT / AGENTFS_TOKEN in a plain dict.
+
+    Legacy agents (no workspace section, or workspace.required is False) get
+    an empty dict — they have no AgentFS access and the existing code path is
+    completely unaffected.
+
+    Args:
+        user_id: Authenticated user identifier.
+        agent_id: Agent identifier (will be stringified for the token call).
+        workspace_id: Active workspace ID, may be None.
+        agent_config: Agent configuration object (may have a .workspace attr).
+        tenant: Tenant identifier.
+
+    Returns:
+        Dict of env-var name -> value, or {} for legacy agents.
+    """
+    env: dict = {}
+    ws = getattr(agent_config, "workspace", None)
+    if ws is None or getattr(ws, "required", False) is False:
+        return env
+
+    paths = []
+    for p in ws.paths:
+        if hasattr(p, "model_dump"):
+            d = p.model_dump()
+        elif hasattr(p, "dict"):
+            d = p.dict()
+        else:
+            d = dict(p)
+        d["path"] = _interpolate(
+            d["path"], user_id=user_id,
+            agent_id=str(agent_id), active_ws=workspace_id,
+        )
+        paths.append(d)
+
+    ut, at = agentfs_service.derive_tokens(
+        tenant=tenant,
+        user_id=user_id,
+        agent_id=str(agent_id),
+        workspace_id=workspace_id,
+        paths=paths,
+        expires_in=3600,
+    )
+    env["AGENTFS_URL"] = AGENTFS_URL
+    env["AGENTFS_TENANT"] = tenant
+    env["AGENTFS_TOKEN"] = f"{ut}:{at}"
+    return env
 
 
 # -------------------------------------------------------------

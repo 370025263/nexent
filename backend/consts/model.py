@@ -829,3 +829,36 @@ class CurrentVersionResponse(BaseModel):
     release_note: Optional[str] = Field(None, description="Release notes")
     created_by: str = Field(..., description="User who published this version")
     create_time: Optional[str] = Field(None, description="Publish timestamp")
+
+
+# ---------------------------------------------------------------------------
+# AgentFS workspace schema (spec §4.4)
+# ---------------------------------------------------------------------------
+
+class WorkspacePathEntry(BaseModel):
+    """A single path entry in an agent workspace configuration.
+
+    Attributes:
+        path: Workspace path template; supports {user_id}, {agent_id},
+              {active_ws} placeholders that are interpolated at runtime.
+        mode: Access mode — "read" or "write".
+    """
+    path: str
+    mode: str  # "read" | "write"
+
+
+class WorkspaceConfig(BaseModel):
+    """Workspace section of an agent configuration (spec §4.4).
+
+    When required is True the agent runtime will receive AGENTFS_URL,
+    AGENTFS_TENANT, and AGENTFS_TOKEN environment variables derived from
+    a short-lived agent_token.  Legacy agents omit this section entirely
+    (or set required=False) and are completely unaffected.
+
+    Note: agent config is currently persisted as JSON in Postgres without
+    strict schema enforcement at the DB layer. These Pydantic models serve
+    as the validation / serialisation contract used by _build_agent_env and
+    future frontend schema generation.
+    """
+    required: bool = False
+    paths: List[WorkspacePathEntry] = Field(default_factory=list)
