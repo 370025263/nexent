@@ -346,3 +346,9 @@ NORTHBOUND_EXTERNAL_URL = _northbound_url.rstrip("/") if _northbound_url else "h
 
 # APP Version
 APP_VERSION = "v2.0.2"
+
+
+# AgentFS sidecar
+AGENTFS_URL = os.getenv("AGENTFS_URL", "http://agentfs:8080")
+AGENTFS_REQUEST_TIMEOUT = float(os.getenv("AGENTFS_REQUEST_TIMEOUT", "30"))
+AGENTFS_DEFAULT_TENANT = os.getenv("AGENTFS_DEFAULT_TENANT", "default")

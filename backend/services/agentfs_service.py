@@ -1,0 +1,229 @@
+"""Business logic for AgentFS sidecar integration.
+
+Per Nexent CLAUDE.md:
+- No HTTP concerns (raise domain exceptions)
+- No direct env reads (config imported from consts.const)
+- Short-term user_token cache to avoid re-deriving for every request.
+"""
+from __future__ import annotations
+
+import logging
+import time
+from typing import Optional
+
+import httpx
+
+from consts.const import (
+    AGENTFS_URL, AGENTFS_REQUEST_TIMEOUT, AGENTFS_DEFAULT_TENANT,
+)
+from consts.exceptions import (
+    AgentFSUnavailableError, AgentFSForbiddenError,
+)
+
+
+logger = logging.getLogger(__name__)
+
+
+# Short-term user_token cache: (tenant, user) -> (token, expires_at)
+_USER_TOKEN_CACHE: dict[tuple[str, str], tuple[str, float]] = {}
+_USER_TOKEN_TTL = 300  # 5 minutes
+
+
+def _client():
+    return httpx.Client(base_url=AGENTFS_URL, timeout=AGENTFS_REQUEST_TIMEOUT)
+
+
+def _headers(tenant: str, user_id: Optional[str] = None,
+             token: Optional[str] = None) -> dict:
+    h = {"X-Tenant": tenant}
+    if user_id:
+        h["X-User-Id"] = user_id
+    if token:
+        h["X-Token"] = token
+    return h
+
+
+def _user_token(tenant: str, user_id: str) -> str:
+    """Get or derive a short-lived user_token. Raises AgentFSUnavailableError
+    on sidecar failure."""
+    now = time.time()
+    cached = _USER_TOKEN_CACHE.get((tenant, user_id))
+    if cached and cached[1] > now:
+        return cached[0]
+    try:
+        with _client() as c:
+            r = c.post("/token/new", headers=_headers(tenant, user_id))
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code != 200:
+        raise AgentFSUnavailableError(f"token/new {r.status_code}: {r.text}")
+    tok = r.json()["user_token"]
+    _USER_TOKEN_CACHE[(tenant, user_id)] = (tok, now + _USER_TOKEN_TTL)
+    return tok
+
+
+def derive_tokens(*, tenant: str, user_id: str, agent_id: str,
+                  workspace_id: Optional[str], paths: list[dict],
+                  expires_in: Optional[int]) -> tuple[str, str]:
+    """Return (user_token, agent_token). Raises on sidecar down / forbidden."""
+    ut = _user_token(tenant, user_id)
+    try:
+        with _client() as c:
+            r = c.post("/token/spawn", headers=_headers(tenant, token=ut),
+                       json={"agent_id": agent_id,
+                             "workspace_id": workspace_id,
+                             "paths": paths,
+                             "expires_in": expires_in})
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 403:
+        raise AgentFSForbiddenError(r.json().get("error", ""))
+    if r.status_code != 200:
+        raise AgentFSUnavailableError(f"token/spawn {r.status_code}: {r.text}")
+    return ut, r.json()["agent_token"]
+
+
+def list_workspaces(*, tenant: str, user_token: str) -> list[dict]:
+    try:
+        with _client() as c:
+            r = c.get("/workspaces", headers=_headers(tenant, token=user_token))
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code != 200:
+        raise AgentFSUnavailableError(f"workspaces {r.status_code}")
+    return r.json()["workspaces"]
+
+
+def create_workspace(*, tenant: str, user_token: str, agent_id: str,
+                     name: str) -> dict:
+    try:
+        with _client() as c:
+            r = c.post("/workspaces",
+                       headers=_headers(tenant, token=user_token),
+                       json={"agent_id": agent_id, "name": name})
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 409:
+        raise ValueError("workspace exists")
+    if r.status_code != 201:
+        raise AgentFSUnavailableError(f"POST /workspaces {r.status_code}")
+    return r.json()
+
+
+def delete_workspace(*, tenant: str, user_token: str,
+                     user_id: str, agent_id: str, name: str) -> None:
+    try:
+        with _client() as c:
+            r = c.request("DELETE",
+                          f"/workspaces/{user_id}/{agent_id}/{name}",
+                          headers=_headers(tenant, token=user_token))
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 404:
+        raise FileNotFoundError(name)
+    if r.status_code == 403:
+        raise AgentFSForbiddenError("not owner")
+    if r.status_code != 204:
+        raise AgentFSUnavailableError(f"DELETE /workspaces {r.status_code}")
+
+
+def list_files(*, tenant: str, user_token: str, path: str) -> list[dict]:
+    try:
+        with _client() as c:
+            r = c.get("/list", params={"path": path},
+                      headers=_headers(tenant, token=user_token))
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 404:
+        raise FileNotFoundError(path)
+    if r.status_code == 403:
+        raise AgentFSForbiddenError("permission denied")
+    if r.status_code != 200:
+        raise AgentFSUnavailableError(f"/list {r.status_code}")
+    return r.json()["entries"]
+
+
+def grant(*, tenant: str, user_token: str, path: str,
+          grantee_user_id: str, mode: str, expires_in: Optional[int]) -> dict:
+    try:
+        with _client() as c:
+            r = c.post("/grant", headers=_headers(tenant, token=user_token),
+                       json={"path": path, "grantee_user_id": grantee_user_id,
+                             "mode": mode, "expires_in": expires_in})
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 403:
+        raise AgentFSForbiddenError(r.json().get("error", ""))
+    if r.status_code == 404:
+        raise FileNotFoundError(path)
+    if r.status_code != 200:
+        raise AgentFSUnavailableError(f"/grant {r.status_code}")
+    return r.json()
+
+
+def revoke(*, tenant: str, user_token: str, path: str,
+           grantee_user_id: str) -> None:
+    try:
+        with _client() as c:
+            r = c.post("/revoke", headers=_headers(tenant, token=user_token),
+                       json={"path": path, "grantee_user_id": grantee_user_id})
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 403:
+        raise AgentFSForbiddenError("not owner")
+    if r.status_code == 404:
+        raise FileNotFoundError(path)
+    if r.status_code != 200:
+        raise AgentFSUnavailableError(f"/revoke {r.status_code}")
+
+
+def share_ls(*, tenant: str, user_token: str, path: str) -> list[dict]:
+    try:
+        with _client() as c:
+            r = c.get("/share_ls", params={"path": path},
+                      headers=_headers(tenant, token=user_token))
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 403:
+        raise AgentFSForbiddenError("not owner")
+    if r.status_code == 404:
+        raise FileNotFoundError(path)
+    if r.status_code != 200:
+        raise AgentFSUnavailableError(f"/share_ls {r.status_code}")
+    return r.json()["grants"]
+
+
+def share_in(*, tenant: str, user_token: str) -> list[dict]:
+    try:
+        with _client() as c:
+            r = c.get("/share_in", headers=_headers(tenant, token=user_token))
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code != 200:
+        raise AgentFSUnavailableError(f"/share_in {r.status_code}")
+    return r.json()["shared"]
+
+
+def kb_search(*, tenant: str, user_token: str, kb_names: list[str],
+              query: str, top_k: int = 5) -> dict:
+    try:
+        with _client() as c:
+            r = c.post("/kb/search",
+                       headers=_headers(tenant, token=user_token),
+                       json={"kb_names": kb_names, "query": query, "top_k": top_k})
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code != 200:
+        raise AgentFSUnavailableError(f"/kb/search {r.status_code}: {r.text}")
+    return r.json()
+
+
+def list_kbs(*, tenant: str, user_token: str) -> list[dict]:
+    try:
+        with _client() as c:
+            r = c.get("/kb", headers=_headers(tenant, token=user_token))
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code != 200:
+        raise AgentFSUnavailableError(f"/kb {r.status_code}")
+    return r.json()["kbs"]

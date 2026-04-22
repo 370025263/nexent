@@ -253,3 +253,15 @@ ExternalAPIError = Exception  # Generic fallback
 
 # Signature aliases
 # SignatureValidationError already defined above
+
+
+class AgentFSUnavailableError(Exception):
+    """AgentFS sidecar is not reachable."""
+
+
+class AgentFSForbiddenError(Exception):
+    """AgentFS refused the operation due to ownership or mode constraints."""
+
+
+class UnsupportedBackendError(Exception):
+    """Knowledge base backend_type is unknown."""
