@@ -91,6 +91,16 @@ def test_create_workspace_conflict_returns_409(mock_user, mock_ut, mock_svc, cli
 
 
 @patch("apps.agentfs_app.get_current_user_id")
+def test_unauthorized_token_returns_401(mock_user, client):
+    """UnauthorizedError from get_current_user_id maps to HTTP 401."""
+    from consts.exceptions import UnauthorizedError
+    mock_user.side_effect = UnauthorizedError("bad token")
+    r = client.get("/agentfs/workspaces",
+                   headers={"Authorization": "Bearer bad"})
+    assert r.status_code == 401
+
+
+@patch("apps.agentfs_app.get_current_user_id")
 def test_delete_workspace_non_owner_403(mock_user, client):
     """Deleting a workspace owned by another user returns 403 without touching service."""
     mock_user.return_value = ("u1", "tenant1")  # caller is u1, path says u2

@@ -11,8 +11,8 @@ import logging
 from http import HTTPStatus
 from typing import Optional
 
-from fastapi import APIRouter, File, Header, HTTPException, Query, Request, UploadFile, Path as PathParam
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, UploadFile, Path as PathParam
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 import httpx
@@ -20,7 +20,7 @@ import httpx
 from services import agentfs_service
 from utils.auth_utils import get_current_user_id
 from consts.exceptions import (
-    AgentFSUnavailableError, AgentFSForbiddenError,
+    AgentFSUnavailableError, AgentFSForbiddenError, UnauthorizedError,
 )
 from consts.const import (
     AGENTFS_URL, AGENTFS_REQUEST_TIMEOUT,
@@ -29,6 +29,14 @@ from consts.const import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/agentfs")
+
+
+def require_user(authorization: Optional[str] = Header(None)) -> tuple:
+    """FastAPI dependency that returns (user_id, tenant_id) or raises 401."""
+    try:
+        return get_current_user_id(authorization)
+    except UnauthorizedError as e:
+        raise HTTPException(HTTPStatus.UNAUTHORIZED, str(e))
 
 
 class CreateWorkspaceReq(BaseModel):
@@ -62,8 +70,8 @@ def _user_token_for(tenant: str, user_id: str) -> str:
 # ---------- workspaces ----------
 
 @router.get("/workspaces")
-def list_workspaces(authorization: Optional[str] = Header(None)):
-    user_id, tenant_id = get_current_user_id(authorization)
+def list_workspaces(user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
     ut = _user_token_for(tenant_id, user_id)
     try:
         ws = agentfs_service.list_workspaces(tenant=tenant_id, user_token=ut)
@@ -74,8 +82,8 @@ def list_workspaces(authorization: Optional[str] = Header(None)):
 
 @router.post("/workspaces")
 def create_workspace(req: CreateWorkspaceReq,
-                     authorization: Optional[str] = Header(None)):
-    user_id, tenant_id = get_current_user_id(authorization)
+                     user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
     ut = _user_token_for(tenant_id, user_id)
     try:
         w = agentfs_service.create_workspace(tenant=tenant_id, user_token=ut,
@@ -92,8 +100,8 @@ def create_workspace(req: CreateWorkspaceReq,
 def delete_workspace(user_id: str = PathParam(...),
                      agent_id: str = PathParam(...),
                      name: str = PathParam(...),
-                     authorization: Optional[str] = Header(None)):
-    caller, tenant_id = get_current_user_id(authorization)
+                     user_tenant: tuple = Depends(require_user)):
+    caller, tenant_id = user_tenant
     if caller != user_id:
         raise HTTPException(HTTPStatus.FORBIDDEN, "not owner")
     ut = _user_token_for(tenant_id, caller)
@@ -107,15 +115,15 @@ def delete_workspace(user_id: str = PathParam(...),
         raise HTTPException(HTTPStatus.FORBIDDEN, "not owner")
     except AgentFSUnavailableError as e:
         raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
-    return JSONResponse(status_code=HTTPStatus.NO_CONTENT, content=None)
+    return Response(status_code=HTTPStatus.NO_CONTENT)
 
 
 # ---------- files ----------
 
 @router.get("/files/list")
 def files_list(path: str = Query(...),
-               authorization: Optional[str] = Header(None)):
-    user_id, tenant_id = get_current_user_id(authorization)
+               user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
     ut = _user_token_for(tenant_id, user_id)
     try:
         entries = agentfs_service.list_files(tenant=tenant_id, user_token=ut, path=path)
@@ -132,8 +140,8 @@ def files_list(path: str = Query(...),
 async def files_upload(request: Request,
                        path: str = Query(...),
                        file: UploadFile = File(...),
-                       authorization: Optional[str] = Header(None)):
-    user_id, tenant_id = get_current_user_id(authorization)
+                       user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
     ut = _user_token_for(tenant_id, user_id)
     # Forward multipart to agentfs sidecar
     content = await file.read()
@@ -151,6 +159,8 @@ async def files_upload(request: Request,
         raise HTTPException(HTTPStatus.NOT_FOUND, "path not found")
     if r.status_code == 403:
         raise HTTPException(HTTPStatus.FORBIDDEN, "permission denied")
+    if r.status_code == 413:
+        raise HTTPException(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "payload too large")
     if r.status_code != 200:
         raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, r.text)
     return JSONResponse(status_code=HTTPStatus.OK, content=r.json())
@@ -159,8 +169,8 @@ async def files_upload(request: Request,
 @router.get("/files/preview")
 async def files_preview(path: str = Query(...),
                         range: Optional[str] = Header(None),
-                        authorization: Optional[str] = Header(None)):
-    user_id, tenant_id = get_current_user_id(authorization)
+                        user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
     ut = _user_token_for(tenant_id, user_id)
     headers = {"X-Tenant": tenant_id, "X-Token": ut}
     if range:
@@ -187,8 +197,8 @@ async def files_preview(path: str = Query(...),
 
 
 @router.post("/files/grant")
-def files_grant(req: GrantReq, authorization: Optional[str] = Header(None)):
-    user_id, tenant_id = get_current_user_id(authorization)
+def files_grant(req: GrantReq, user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
     ut = _user_token_for(tenant_id, user_id)
     try:
         g = agentfs_service.grant(tenant=tenant_id, user_token=ut,
@@ -206,8 +216,8 @@ def files_grant(req: GrantReq, authorization: Optional[str] = Header(None)):
 
 
 @router.post("/files/revoke")
-def files_revoke(req: RevokeReq, authorization: Optional[str] = Header(None)):
-    user_id, tenant_id = get_current_user_id(authorization)
+def files_revoke(req: RevokeReq, user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
     ut = _user_token_for(tenant_id, user_id)
     try:
         agentfs_service.revoke(tenant=tenant_id, user_token=ut,
@@ -224,8 +234,8 @@ def files_revoke(req: RevokeReq, authorization: Optional[str] = Header(None)):
 
 @router.get("/files/share_ls")
 def files_share_ls(path: str = Query(...),
-                   authorization: Optional[str] = Header(None)):
-    user_id, tenant_id = get_current_user_id(authorization)
+                   user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
     ut = _user_token_for(tenant_id, user_id)
     try:
         grants = agentfs_service.share_ls(tenant=tenant_id, user_token=ut, path=path)
@@ -239,8 +249,8 @@ def files_share_ls(path: str = Query(...),
 
 
 @router.get("/files/share_in")
-def files_share_in(authorization: Optional[str] = Header(None)):
-    user_id, tenant_id = get_current_user_id(authorization)
+def files_share_in(user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
     ut = _user_token_for(tenant_id, user_id)
     try:
         shared = agentfs_service.share_in(tenant=tenant_id, user_token=ut)
@@ -253,8 +263,8 @@ def files_share_in(authorization: Optional[str] = Header(None)):
 
 @router.post("/kb/search")
 def kb_search(req: KbSearchReq,
-              authorization: Optional[str] = Header(None)):
-    user_id, tenant_id = get_current_user_id(authorization)
+              user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
     ut = _user_token_for(tenant_id, user_id)
     try:
         r = agentfs_service.kb_search(tenant=tenant_id, user_token=ut,
@@ -266,8 +276,8 @@ def kb_search(req: KbSearchReq,
 
 
 @router.get("/kb")
-def list_kbs(authorization: Optional[str] = Header(None)):
-    user_id, tenant_id = get_current_user_id(authorization)
+def list_kbs(user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
     ut = _user_token_for(tenant_id, user_id)
     try:
         kbs = agentfs_service.list_kbs(tenant=tenant_id, user_token=ut)
