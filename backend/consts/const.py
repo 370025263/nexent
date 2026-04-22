@@ -349,6 +349,6 @@ APP_VERSION = "v2.0.2"
 
 
 # AgentFS sidecar
-AGENTFS_URL = os.getenv("AGENTFS_URL", "http://agentfs:8080")
+AGENTFS_URL = os.getenv("AGENTFS_URL", "http://nexent-agentfs:8080")
 AGENTFS_REQUEST_TIMEOUT = float(os.getenv("AGENTFS_REQUEST_TIMEOUT", "30"))
 AGENTFS_DEFAULT_TENANT = os.getenv("AGENTFS_DEFAULT_TENANT", "default")
