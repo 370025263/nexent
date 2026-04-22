@@ -26,11 +26,11 @@ import consts.const       # noqa: E402 - registers real module
 @patch("services.knowledge.dispatcher.get_kb_metadata")
 def test_agentfs_fs_routes_to_sidecar(mock_meta, mock_svc):
     mock_meta.return_value = MagicMock(backend_type="agentfs-fs", name="x")
-    mock_svc._user_token.return_value = "ut"
-    mock_svc.kb_search.return_value = {"total": 1, "hits": [], "query": "q"}
+    mock_svc.kb_search_as_user.return_value = {"total": 1, "hits": [], "query": "q"}
     from services.knowledge.dispatcher import search_knowledge
     r = search_knowledge(tenant="t1", user_id="u1", kb_name="x", query="q")
     assert r["total"] == 1
+    mock_svc.kb_search_as_user.assert_called_once()
 
 
 @patch("services.knowledge.dispatcher.get_kb_metadata")

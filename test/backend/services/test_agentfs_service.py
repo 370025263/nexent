@@ -186,3 +186,21 @@ def test_share_ls_returns_grants(mock_client_cls):
         "grants": [{"grantee": "u2", "mode": "read"}]})
     grants = agentfs_service.share_ls(tenant="t1", user_token="ut", path="/p")
     assert grants[0]["grantee"] == "u2"
+
+
+@patch("services.agentfs_service.httpx.Client")
+def test_kb_search_as_user_acquires_token_and_delegates(mock_client_cls):
+    mock = MagicMock()
+    mock_client_cls.return_value.__enter__.return_value = mock
+    mock.post.side_effect = [
+        MagicMock(status_code=200, json=lambda: {"user_token": "ut"}),
+        MagicMock(status_code=200, json=lambda: {"query": "q", "total": 0, "hits": []}),
+    ]
+    agentfs_service._USER_TOKEN_CACHE.clear()
+    r = agentfs_service.kb_search_as_user(
+        tenant="t1", user_id="u1",
+        kb_names=["x"], query="q", top_k=5,
+    )
+    assert r["total"] == 0
+    # First POST is /token/new, second is /kb/search
+    assert mock.post.call_count == 2

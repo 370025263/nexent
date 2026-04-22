@@ -83,31 +83,49 @@ logger = logging.getLogger(__name__)
 
 
 # -------------------------------------------------------------
-# AgentFS runtime token injection helpers (spec §4.3)
+# AgentFS runtime token injection helpers (spec Section 4.3)
 # -------------------------------------------------------------
 
 
 def _interpolate(tpl: str, *, user_id: str, agent_id: str,
                  active_ws: Optional[str]) -> str:
     """Substitute well-known placeholders in a workspace path template."""
-    return (tpl.replace("{user_id}", user_id)
-               .replace("{agent_id}", agent_id)
-               .replace("{active_ws}", active_ws or ""))
+    result = (tpl.replace("{user_id}", user_id)
+                 .replace("{agent_id}", agent_id)
+                 .replace("{active_ws}", active_ws or ""))
+    # Defensive: surface misconfigured templates with leftover placeholders
+    if "{" in result and "}" in result:
+        import re
+        leftover = re.findall(r"\{[a-z_]+\}", result)
+        if leftover:
+            import logging
+            logging.getLogger(__name__).warning(
+                "agent workspace path has unresolved placeholders: %s in template %r",
+                leftover, tpl,
+            )
+    return result
 
 
 def _build_agent_env(*, user_id: str, agent_id: str,
                      workspace_id: Optional[str],
                      agent_config,
                      tenant: str) -> dict:
-    """Build environment variables to inject into the agent runtime.
+    """Build AgentFS environment variables to inject into the agent runtime.
 
-    If the agent config carries a `workspace` section with required=True,
-    derive a short-lived agent_token via the AgentFS sidecar and return
-    AGENTFS_URL / AGENTFS_TENANT / AGENTFS_TOKEN in a plain dict.
+    If the agent config has a workspace section with required=True, derive a
+    short-lived agent_token and return AGENTFS_URL/AGENTFS_TENANT/AGENTFS_TOKEN.
+    Legacy agents without workspace config return an empty dict.
 
-    Legacy agents (no workspace section, or workspace.required is False) get
-    an empty dict — they have no AgentFS access and the existing code path is
-    completely unaffected.
+    NOT YET WIRED into the agent execution path. Three follow-up steps are
+    required to activate this helper (tracked as T10.5):
+      1. Add workspace_id: Optional[str] = None to AgentRequest (consts/model.py)
+      2. Extend nexent.core.agents.AgentRunInfo to carry an env_vars dict,
+         or establish a thread-local env mechanism
+      3. Call _build_agent_env in prepare_agent_run after create_agent_run_info
+         and wire the env into the runtime before spawning the agent thread
+
+    Until step 3 is done, agents will not receive AgentFS credentials and
+    any AgentFS tool calls from agents will fail with 401 Unauthorized.
 
     Args:
         user_id: Authenticated user identifier.

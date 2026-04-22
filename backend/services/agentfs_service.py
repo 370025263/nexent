@@ -218,6 +218,19 @@ def kb_search(*, tenant: str, user_token: str, kb_names: list[str],
     return r.json()
 
 
+def kb_search_as_user(*, tenant: str, user_id: str, kb_names: list[str],
+                      query: str, top_k: int = 5) -> dict:
+    """Higher-level wrapper: acquire/cache user_token for (tenant, user_id)
+    and delegate to kb_search.
+
+    Dispatchers that only know (tenant, user_id) should use this instead of
+    calling _user_token directly.
+    """
+    ut = _user_token(tenant, user_id)
+    return kb_search(tenant=tenant, user_token=ut, kb_names=kb_names,
+                     query=query, top_k=top_k)
+
+
 def list_kbs(*, tenant: str, user_token: str) -> list[dict]:
     try:
         with _client() as c:

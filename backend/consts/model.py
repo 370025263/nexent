@@ -832,7 +832,7 @@ class CurrentVersionResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# AgentFS workspace schema (spec §4.4)
+# AgentFS workspace schema (spec Section 4.4)
 # ---------------------------------------------------------------------------
 
 class WorkspacePathEntry(BaseModel):
@@ -841,14 +841,14 @@ class WorkspacePathEntry(BaseModel):
     Attributes:
         path: Workspace path template; supports {user_id}, {agent_id},
               {active_ws} placeholders that are interpolated at runtime.
-        mode: Access mode — "read" or "write".
+        mode: Access mode - "read" or "write".
     """
     path: str
     mode: str  # "read" | "write"
 
 
 class WorkspaceConfig(BaseModel):
-    """Workspace section of an agent configuration (spec §4.4).
+    """Workspace section of an agent configuration (spec Section 4.4).
 
     When required is True the agent runtime will receive AGENTFS_URL,
     AGENTFS_TENANT, and AGENTFS_TOKEN environment variables derived from

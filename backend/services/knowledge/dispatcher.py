@@ -57,13 +57,9 @@ def search_knowledge(*, tenant: str, user_id: str, kb_name: str,
         backend = getattr(kb, "backend_type", "elasticsearch")
 
     if backend == "agentfs-fs":
-        ut = agentfs_service._user_token(tenant, user_id)
-        return agentfs_service.kb_search(
-            tenant=tenant,
-            user_token=ut,
-            kb_names=[kb_name],
-            query=query,
-            top_k=top_k,
+        return agentfs_service.kb_search_as_user(
+            tenant=tenant, user_id=user_id,
+            kb_names=[kb_name], query=query, top_k=top_k,
         )
     elif backend == "elasticsearch":
         # Existing Nexent vectordatabase_service path. For this MR, keep as
