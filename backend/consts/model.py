@@ -136,6 +136,10 @@ class AgentRequest(BaseModel):
     minio_files: Optional[List[Dict[str, Any]]] = None
     agent_id: Optional[int] = None
     is_debug: Optional[bool] = False
+    # Optional AgentFS workspace name. When present, the agent runtime is
+    # granted a scoped AgentFS token bound to this workspace; when None the
+    # agent runs without AgentFS credentials (legacy behavior).
+    workspace_id: Optional[str] = None
 
 
 class MessageUnit(BaseModel):

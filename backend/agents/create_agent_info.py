@@ -598,6 +598,7 @@ async def create_agent_run_info(
     language: str = "zh",
     allow_memory_search: bool = True,
     is_debug: bool = False,
+    workspace_id: Optional[str] = None,
 ):
     # Determine which version_no to use based on is_debug flag
     # If is_debug=false, use the current published version (current_version_no)
@@ -661,6 +662,15 @@ async def create_agent_run_info(
             # Fallback to string format if record not found
             mcp_host.append(url)
 
+    # Derive AgentFS runtime env (injected only if the agent config declares
+    # a workspace block). See services.agent_service._build_agent_env and spec
+    # Section 4.3. Imported locally to avoid circular imports at module load.
+    from services.agent_service import _build_agent_env
+    runtime_env = _build_agent_env(
+        user_id=user_id, agent_id=agent_id, workspace_id=workspace_id,
+        agent_config=agent_config, tenant=tenant_id,
+    ) or None
+
     agent_run_info = AgentRunInfo(
         query=final_query,
         model_config_list=model_list,
@@ -668,6 +678,7 @@ async def create_agent_run_info(
         agent_config=agent_config,
         mcp_host=mcp_host,
         history=history,
-        stop_event=threading.Event()
+        stop_event=threading.Event(),
+        runtime_env=runtime_env,
     )
     return agent_run_info

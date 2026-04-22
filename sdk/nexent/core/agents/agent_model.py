@@ -77,6 +77,13 @@ class AgentRunInfo(BaseModel):
     )
     history: Optional[List[AgentHistory]] = Field(description="Historical conversation information", default=None)
     stop_event: Event = Field(description="Stop event control")
+    runtime_env: Optional[Dict[str, str]] = Field(
+        description="Key-value environment injected into the agent runtime. "
+                    "Used e.g. to carry AGENTFS_URL/AGENTFS_TENANT/AGENTFS_TOKEN "
+                    "so that AgentFS-aware tools can locate and authenticate "
+                    "against the AgentFS sidecar on behalf of the current user.",
+        default=None,
+    )
 
     class Config:
         arbitrary_types_allowed = True

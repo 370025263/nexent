@@ -116,16 +116,12 @@ def _build_agent_env(*, user_id: str, agent_id: str,
     short-lived agent_token and return AGENTFS_URL/AGENTFS_TENANT/AGENTFS_TOKEN.
     Legacy agents without workspace config return an empty dict.
 
-    NOT YET WIRED into the agent execution path. Three follow-up steps are
-    required to activate this helper (tracked as T10.5):
-      1. Add workspace_id: Optional[str] = None to AgentRequest (consts/model.py)
-      2. Extend nexent.core.agents.AgentRunInfo to carry an env_vars dict,
-         or establish a thread-local env mechanism
-      3. Call _build_agent_env in prepare_agent_run after create_agent_run_info
-         and wire the env into the runtime before spawning the agent thread
-
-    Until step 3 is done, agents will not receive AgentFS credentials and
-    any AgentFS tool calls from agents will fail with 401 Unauthorized.
+    Wired into the agent execution path via create_agent_run_info, which
+    stores the returned dict on AgentRunInfo.runtime_env. Tool implementations
+    that need AgentFS access should read the env dict from AgentRunInfo
+    (or, if running in the same process as the dispatcher, accept the env
+    via explicit argument rather than reading process-level os.environ to
+    stay safe under concurrent runs).
 
     Args:
         user_id: Authenticated user identifier.
@@ -1728,6 +1724,7 @@ async def prepare_agent_run(
         language=language,
         allow_memory_search=allow_memory_search,
         is_debug=agent_request.is_debug,
+        workspace_id=agent_request.workspace_id,
     )
     agent_run_manager.register_agent_run(
         agent_request.conversation_id, agent_run_info, user_id)
