@@ -1,7 +1,7 @@
 import re
 import time
 from threading import Event
-from typing import List
+from typing import Dict, List, Optional
 
 from smolagents import ActionStep, AgentText, TaskStep, Timing
 from smolagents.tools import Tool
@@ -14,11 +14,19 @@ from .agent_model import AgentConfig, AgentHistory, ModelConfig, ToolConfig
 from .core_agent import CoreAgent, convert_code_format
 
 
+_AGENTFS_TOOL_CLASSES = {
+    "AgentFSReadFileTool",
+    "AgentFSListTool",
+    "AgentFSSearchKbTool",
+}
+
+
 class NexentAgent:
     def __init__(self, observer: MessageObserver,
                  model_config_list: List[ModelConfig],
                  stop_event: Event,
-                 mcp_tool_collection=None):
+                 mcp_tool_collection=None,
+                 runtime_env: Optional[Dict[str, str]] = None):
         """
         init the agent create factory
 
@@ -26,6 +34,10 @@ class NexentAgent:
             mcp_tool_collection:
             observer:
             model_config_list:
+            runtime_env: Optional key-value environment from
+                AgentRunInfo.runtime_env. When present, AgentFS-aware local
+                tools (AgentFSReadFileTool etc.) receive AGENTFS_URL/TENANT/
+                TOKEN from this dict during construction.
         """
         if not isinstance(observer, MessageObserver):
             raise TypeError("Create Observer Object with MessageObserver")
@@ -34,6 +46,7 @@ class NexentAgent:
         self.model_config_list = model_config_list
         self.stop_event = stop_event
         self.mcp_tool_collection = mcp_tool_collection
+        self.runtime_env = runtime_env or {}
 
         self.agent = None
 
@@ -104,6 +117,24 @@ class NexentAgent:
                                        vlm_model=tool_config.metadata.get("vlm_model", []),
                                        storage_client=tool_config.metadata.get("storage_client", []),
                                        **params)
+            elif class_name in _AGENTFS_TOOL_CLASSES:
+                # AgentFS tools receive their sidecar URL + per-user token from
+                # the runtime_env dict that flowed down from AgentRunInfo.
+                # Values from the agent config params are ignored (they have
+                # no way to carry per-run credentials correctly).
+                rtenv = self.runtime_env
+                filtered_params = {
+                    k: v for k, v in params.items()
+                    if k not in ("agentfs_url", "agentfs_tenant",
+                                  "agentfs_token", "observer")
+                }
+                tools_obj = tool_class(
+                    agentfs_url=rtenv.get("AGENTFS_URL"),
+                    agentfs_tenant=rtenv.get("AGENTFS_TENANT"),
+                    agentfs_token=rtenv.get("AGENTFS_TOKEN"),
+                    **filtered_params,
+                )
+                tools_obj.observer = self.observer
             else:
                 tools_obj = tool_class(**params)
                 if hasattr(tools_obj, 'observer'):
