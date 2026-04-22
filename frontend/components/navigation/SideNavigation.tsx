@@ -18,6 +18,7 @@ import {
   Puzzle,
   Activity,
   Building2,
+  FolderOpen,
 } from "lucide-react";
 import type { MenuProps } from "antd";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
@@ -60,6 +61,7 @@ const ROUTE_CONFIG: RouteConfig[] = [
   { path: "/memory", Icon: Database, labelKey: "sidebar.memoryManagement", order: 10 },
   { path: "/users", Icon: User, labelKey: "sidebar.userManagement", order: 11 },
   { path: "/tenant-resources", Icon: Building2, labelKey: "sidebar.tenantResources", order: 12 },
+  { path: "/workspaces", Icon: FolderOpen, labelKey: "sidebar.workspaces", order: 13 },
 ];
 
 /**

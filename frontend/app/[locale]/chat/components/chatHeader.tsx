@@ -11,13 +11,23 @@ import { useAuthorizationContext } from "@/components/providers/AuthorizationPro
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import { USER_ROLES } from "@/const/auth";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
+import { WorkspaceSelector } from "@/components/agent/WorkspaceSelector";
 
 interface ChatHeaderProps {
   title: string;
   onRename?: (newTitle: string) => void;
+  /** Currently active AgentFS workspace name (null = none). */
+  activeWorkspace?: string | null;
+  /** Called when the user picks a different workspace. */
+  onWorkspaceChange?: (workspaceName: string | null) => void;
 }
 
-export function ChatHeader({ title, onRename }: ChatHeaderProps) {
+export function ChatHeader({
+  title,
+  onRename,
+  activeWorkspace = null,
+  onWorkspaceChange,
+}: ChatHeaderProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [editTitle, setEditTitle] = useState(title);
 
@@ -119,7 +129,7 @@ export function ChatHeader({ title, onRename }: ChatHeaderProps) {
   return (
     <>
       <header className="border-b border-transparent bg-background">
-        <div className="w-full flex justify-center pt-4 pb-2">
+        <div className="w-full flex flex-col items-center pt-4 pb-2 gap-1">
           {isEditing ? (
             <Input
               ref={inputRef}
@@ -138,6 +148,14 @@ export function ChatHeader({ title, onRename }: ChatHeaderProps) {
             >
               {title}
             </h1>
+          )}
+
+          {onWorkspaceChange && (
+            <WorkspaceSelector
+              value={activeWorkspace}
+              onChange={onWorkspaceChange}
+              className="max-w-xs"
+            />
           )}
         </div>
       </header>

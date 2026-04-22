@@ -1391,6 +1391,7 @@
   "sidebar.tenantResources": "Tenant Resources",
   "sidebar.mcpToolsManagement": "MCP Tools",
   "sidebar.monitoringManagement": "Monitoring & Ops",
+  "sidebar.workspaces": "Workspaces",
 
   "tenantResources.create": "Create",
   "tenantResources.subtitle": "Manage tenants, users, groups and resources",

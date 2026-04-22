@@ -1393,6 +1393,7 @@
   "sidebar.tenantResources": "租户资源",
   "sidebar.mcpToolsManagement": "MCP 工具",
   "sidebar.monitoringManagement": "监控与运维",
+  "sidebar.workspaces": "工作空间",
 
   "tenantResources.create": "创建",
   "tenantResources.subtitle": "管理租户、用户、用户组和资源",

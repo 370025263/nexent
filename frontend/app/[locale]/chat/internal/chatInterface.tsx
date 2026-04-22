@@ -114,6 +114,9 @@ export function ChatInterface() {
   // Add agent selection state
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
 
+  // Active AgentFS workspace (name string, or null for none)
+  const [activeWorkspace, setActiveWorkspace] = useState<string | null>(null);
+
   useEffect(() => {
     const agentId = sessionStorage.getItem("selectedAgentId");
     // Set selected agent ID from sessionStorage if it exists
@@ -465,6 +468,11 @@ export function ChatInterface() {
       // Only add agent_id if it's not null
       if (selectedAgentId !== null) {
         runAgentParams.agent_id = Number(selectedAgentId);
+      }
+
+      // Include active AgentFS workspace when set
+      if (activeWorkspace !== null) {
+        runAgentParams.workspace_id = activeWorkspace;
       }
 
       const reader = await conversationService.runAgent(
@@ -1234,6 +1242,8 @@ export function ChatInterface() {
               <ChatHeader
                 title={conversationManagement.conversationTitle}
                 onRename={handleTitleRename}
+                activeWorkspace={activeWorkspace}
+                onWorkspaceChange={setActiveWorkspace}
               />
 
               <ChatStreamMain
