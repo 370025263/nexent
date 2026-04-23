@@ -30,37 +30,32 @@ class AgentFSReadFileTool(Tool):
     name = "agentfs_read_file"
     description = (
         "Read the content of a file from the current user's AgentFS workspace. "
-        "Use this to access files the user has uploaded into the active "
-        "workspace, or files explicitly shared with the user by another "
-        "workspace owner. Path must be absolute starting with /workspaces/."
+        "The active workspace is whatever the user picked in the chat header "
+        "slide (it defines the third path segment). Always pass an absolute "
+        "AgentFS path starting with /workspaces/. If you do not know the exact "
+        "filename, call agentfs_list first on the workspace directory to "
+        "discover it. Do NOT make up paths from the docstring example; the "
+        "user_id and workspace name in the example are placeholders."
     )
 
     description_zh = (
-        "读取当前用户 AgentFS 工作区中的文件内容。用于访问用户已上传到当前"
-        "工作区的文件，或工作区所有者明确共享给该用户的文件。路径必须是"
-        "以 /workspaces/ 开头的绝对路径。"
+        "读取当前用户 AgentFS 工作区中的文件。活动工作区由用户在聊天顶部"
+        "下拉选中（决定路径第三段）。必须传以 /workspaces/ 开头的绝对路径。"
+        "不知道具体文件名时，先调 agentfs_list 探索目录。"
+        "不要照搬文档示例里的占位符（如 user_id），那只是示意。"
     )
 
     inputs = {
         "path": {
             "type": "string",
-            "description": "Absolute AgentFS path, e.g. '/workspaces/alice/summarizer/notes-ws/notes.md'",
-            "description_zh": "AgentFS 绝对路径，例如 '/workspaces/alice/summarizer/notes-ws/notes.md'",
-        },
-    }
-
-    init_param_descriptions = {
-        "agentfs_url": {
-            "description": "AgentFS sidecar URL (populated at runtime from AgentRunInfo.runtime_env)",
-            "description_zh": "AgentFS sidecar URL（运行时从 AgentRunInfo.runtime_env 注入）",
-        },
-        "agentfs_tenant": {
-            "description": "Current tenant id (populated at runtime)",
-            "description_zh": "当前租户 ID（运行时注入）",
-        },
-        "agentfs_token": {
-            "description": "user_token:agent_token string (populated at runtime)",
-            "description_zh": "user_token:agent_token 串（运行时注入）",
+            "description": (
+                "Absolute AgentFS path. Format: /workspaces/<user_id>/<agent_id>/<active_ws>/<file>. "
+                "Use agentfs_list to discover the actual segments."
+            ),
+            "description_zh": (
+                "AgentFS 绝对路径。形如 /workspaces/<user_id>/<agent_id>/<active_ws>/<文件>。"
+                "如果不清楚段值，先用 agentfs_list 探索。"
+            ),
         },
     }
     output_type = "string"
@@ -72,12 +67,21 @@ class AgentFSReadFileTool(Tool):
 
     def __init__(
         self,
+        # The next three parameters are *runtime*-injected by NexentAgent
+        # from AgentRunInfo.runtime_env (which itself is filled by
+        # _build_agent_env from the chat request's workspace_id). They are
+        # marked exclude=True so they are NOT shown in the agent editor UI
+        # and NOT persisted in ToolConfig.params — users do not configure
+        # them, the runtime does.
         agentfs_url: Optional[str] = Field(
-            description="AgentFS sidecar URL", default=None),
+            description="AgentFS sidecar URL (runtime-injected)",
+            default=None, exclude=True),
         agentfs_tenant: Optional[str] = Field(
-            description="Current tenant id", default=None),
+            description="Current tenant id (runtime-injected)",
+            default=None, exclude=True),
         agentfs_token: Optional[str] = Field(
-            description="user_token:agent_token", default=None),
+            description="user_token:agent_token (runtime-injected)",
+            default=None, exclude=True),
         observer: MessageObserver = Field(
             description="Message observer", default=None, exclude=True),
     ):

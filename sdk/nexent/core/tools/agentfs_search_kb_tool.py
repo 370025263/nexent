@@ -57,32 +57,22 @@ class AgentFSSearchKbTool(Tool):
         },
     }
 
-    init_param_descriptions = {
-        "agentfs_url": {
-            "description": "AgentFS sidecar URL",
-            "description_zh": "AgentFS sidecar URL",
-        },
-        "agentfs_tenant": {
-            "description": "Current tenant id",
-            "description_zh": "当前租户 ID",
-        },
-        "agentfs_token": {
-            "description": "user_token:agent_token",
-            "description_zh": "user_token:agent_token",
-        },
-    }
     output_type = "string"
     category = ToolCategory.SEARCH.value
     tool_sign = ToolSign.FILE_OPERATION.value
 
     def __init__(
         self,
+        # See AgentFSReadFileTool for runtime-injection rationale.
         agentfs_url: Optional[str] = Field(
-            description="AgentFS sidecar URL", default=None),
+            description="AgentFS sidecar URL (runtime-injected)",
+            default=None, exclude=True),
         agentfs_tenant: Optional[str] = Field(
-            description="Current tenant id", default=None),
+            description="Current tenant id (runtime-injected)",
+            default=None, exclude=True),
         agentfs_token: Optional[str] = Field(
-            description="user_token:agent_token", default=None),
+            description="user_token:agent_token (runtime-injected)",
+            default=None, exclude=True),
         observer: MessageObserver = Field(
             description="Message observer", default=None, exclude=True),
     ):

@@ -27,49 +27,50 @@ class AgentFSListTool(Tool):
     name = "agentfs_list"
     description = (
         "List the contents of a directory in the current user's AgentFS "
-        "workspace. Returns one entry per line with name, type (file/dir), "
-        "size, and sharing info."
+        "workspace. Use this FIRST whenever you do not yet know what files "
+        "exist or what the exact path is — call agentfs_list('/workspaces') "
+        "to discover the user_id segment, then drill down. Returns one "
+        "entry per line with name, type (file/dir), size, and sharing info."
     )
 
     description_zh = (
-        "列出当前用户 AgentFS 工作区下某目录的内容。每行一条，返回名称、类型"
-        "（文件/目录）、大小和共享信息。"
+        "列出 AgentFS 工作区目录内容。**当不确定文件路径时，先调用此工具**："
+        "比如 agentfs_list('/workspaces') 探出真实的 user_id 段，再逐层深入。"
+        "每行一条返回名称、类型（文件/目录）、大小、共享信息。"
     )
 
     inputs = {
         "path": {
             "type": "string",
-            "description": "Absolute AgentFS directory path, e.g. '/workspaces/alice/summarizer/notes-ws'",
-            "description_zh": "AgentFS 绝对目录路径，例如 '/workspaces/alice/summarizer/notes-ws'",
+            "description": (
+                "Absolute AgentFS directory path. Start from /workspaces if "
+                "unsure of the structure."
+            ),
+            "description_zh": (
+                "AgentFS 绝对目录路径。不确定结构时从 /workspaces 开始。"
+            ),
         },
     }
 
-    init_param_descriptions = {
-        "agentfs_url": {
-            "description": "AgentFS sidecar URL (populated at runtime)",
-            "description_zh": "AgentFS sidecar URL（运行时注入）",
-        },
-        "agentfs_tenant": {
-            "description": "Current tenant id",
-            "description_zh": "当前租户 ID",
-        },
-        "agentfs_token": {
-            "description": "user_token:agent_token",
-            "description_zh": "user_token:agent_token",
-        },
-    }
     output_type = "string"
     category = ToolCategory.FILE.value
     tool_sign = ToolSign.FILE_OPERATION.value
 
     def __init__(
         self,
+        # See AgentFSReadFileTool for the runtime-injection rationale —
+        # these three are filled by NexentAgent.create_local_tool from
+        # AgentRunInfo.runtime_env, so they are exclude=True (hidden from
+        # the agent editor UI and from ToolConfig.params persistence).
         agentfs_url: Optional[str] = Field(
-            description="AgentFS sidecar URL", default=None),
+            description="AgentFS sidecar URL (runtime-injected)",
+            default=None, exclude=True),
         agentfs_tenant: Optional[str] = Field(
-            description="Current tenant id", default=None),
+            description="Current tenant id (runtime-injected)",
+            default=None, exclude=True),
         agentfs_token: Optional[str] = Field(
-            description="user_token:agent_token", default=None),
+            description="user_token:agent_token (runtime-injected)",
+            default=None, exclude=True),
         observer: MessageObserver = Field(
             description="Message observer", default=None, exclude=True),
     ):
