@@ -26,29 +26,22 @@ class AgentFSListTool(Tool):
 
     name = "agentfs_list"
     description = (
-        "List the contents of a directory in the current user's AgentFS "
-        "workspace. Use this FIRST whenever you do not yet know what files "
-        "exist or what the exact path is — call agentfs_list('/workspaces') "
-        "to discover the user_id segment, then drill down. Returns one "
-        "entry per line with name, type (file/dir), size, and sharing info."
+        "List the entries of a directory in AgentFS. Returns one entry per "
+        "line with name, type (file/dir), size, and sharing info. Use the "
+        "workspace path prefix from the system prompt's runtime context as "
+        "the starting point."
     )
 
     description_zh = (
-        "列出 AgentFS 工作区目录内容。**当不确定文件路径时，先调用此工具**："
-        "比如 agentfs_list('/workspaces') 探出真实的 user_id 段，再逐层深入。"
-        "每行一条返回名称、类型（文件/目录）、大小、共享信息。"
+        "列出 AgentFS 目录内容，每行一条（名称、类型、大小、共享信息）。"
+        "起点用 system prompt 运行上下文里给的工作区路径前缀。"
     )
 
     inputs = {
         "path": {
             "type": "string",
-            "description": (
-                "Absolute AgentFS directory path. Start from /workspaces if "
-                "unsure of the structure."
-            ),
-            "description_zh": (
-                "AgentFS 绝对目录路径。不确定结构时从 /workspaces 开始。"
-            ),
+            "description": "Absolute AgentFS directory path.",
+            "description_zh": "AgentFS 绝对目录路径。",
         },
     }
 

@@ -29,32 +29,23 @@ class AgentFSReadFileTool(Tool):
 
     name = "agentfs_read_file"
     description = (
-        "Read the content of a file from the current user's AgentFS workspace. "
-        "The active workspace is whatever the user picked in the chat header "
-        "slide (it defines the third path segment). Always pass an absolute "
-        "AgentFS path starting with /workspaces/. If you do not know the exact "
-        "filename, call agentfs_list first on the workspace directory to "
-        "discover it. Do NOT make up paths from the docstring example; the "
-        "user_id and workspace name in the example are placeholders."
+        "Read a UTF-8 text file from the current user's AgentFS workspace. "
+        "Returns the file contents as a string (truncated at 64KB)."
     )
 
     description_zh = (
-        "读取当前用户 AgentFS 工作区中的文件。活动工作区由用户在聊天顶部"
-        "下拉选中（决定路径第三段）。必须传以 /workspaces/ 开头的绝对路径。"
-        "不知道具体文件名时，先调 agentfs_list 探索目录。"
-        "不要照搬文档示例里的占位符（如 user_id），那只是示意。"
+        "读取当前用户 AgentFS 工作区中的 UTF-8 文本文件，返回字符串（>64KB 会截断）。"
     )
 
     inputs = {
         "path": {
             "type": "string",
             "description": (
-                "Absolute AgentFS path. Format: /workspaces/<user_id>/<agent_id>/<active_ws>/<file>. "
-                "Use agentfs_list to discover the actual segments."
+                "Absolute path inside AgentFS, must begin with the workspace "
+                "path prefix shown in the system prompt's runtime context."
             ),
             "description_zh": (
-                "AgentFS 绝对路径。形如 /workspaces/<user_id>/<agent_id>/<active_ws>/<文件>。"
-                "如果不清楚段值，先用 agentfs_list 探索。"
+                "AgentFS 绝对路径，必须以 system prompt 运行上下文里给的工作区路径前缀开头。"
             ),
         },
     }

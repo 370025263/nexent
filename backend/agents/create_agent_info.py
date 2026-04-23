@@ -277,6 +277,7 @@ async def create_agent_config(
     last_user_query: str = None,
     allow_memory_search: bool = True,
     version_no: int = 0,
+    workspace_id: Optional[str] = None,
 ):
     agent_info = search_agent_info_by_agent_id(
         agent_id=agent_id, tenant_id=tenant_id, version_no=version_no)
@@ -375,7 +376,52 @@ async def create_agent_config(
     # Get skills list for prompt template
     skills = _get_skills_for_template(agent_id, tenant_id, version_no)
 
+    # AgentFS workspace context (Phase 1 ergonomic). When the chat request
+    # carries an active workspace name, look up its actual path on the
+    # AgentFS sidecar so the system prompt shows the real absolute prefix.
+    # The workspace's agent_id segment is whatever the user picked when
+    # creating the workspace — it does NOT have to match the chat agent's
+    # variable name. Looking it up here avoids guessing.
+    agentfs_workspace_path = ""
+    if workspace_id:
+        try:
+            from services import agentfs_service
+            # Use the same tenant the chat request belongs to. The AgentFS
+            # sidecar partitions data by this exact string; do not substitute
+            # AGENTFS_DEFAULT_TENANT here because that may not match what
+            # the workspace was created under.
+            ut = agentfs_service._user_token(tenant=tenant_id, user_id=user_id)
+            workspaces = agentfs_service.list_workspaces(
+                tenant=tenant_id, user_token=ut,
+            )
+            match = next((w for w in workspaces if w.get("name") == workspace_id), None)
+            if match:
+                agentfs_workspace_path = match["path"]
+            else:
+                logger.warning(
+                    f"workspace_id={workspace_id!r} not found among user's "
+                    f"{len(workspaces)} workspaces (tenant={tenant_id}, user={user_id})"
+                )
+                agentfs_workspace_path = f"/workspaces/{user_id}/{workspace_id}"
+        except Exception as e:
+            logger.warning(f"AgentFS workspace lookup failed: {e}")
+            agentfs_workspace_path = f"/workspaces/{user_id}/{workspace_id}"
+
+    # Detect whether this agent has any retrieval tool — used by the prompt
+    # template to conditionally include the `[[a1]]` citation rules.
+    _SEARCH_CLASS_NAMES = {
+        "KnowledgeBaseSearchTool", "ExaSearchTool", "TavilySearchTool",
+        "LinkupSearchTool", "DifySearchTool", "DataMateSearchTool",
+        "IdataSearchTool", "AgentFSSearchKbTool",
+    }
+    has_search_tool = any(
+        getattr(t, "class_name", None) in _SEARCH_CLASS_NAMES for t in tool_list
+    )
+
     render_kwargs = {
+        "agent_id": agent_id,
+        "agent_name": agent_info.get("name") or "",
+        "agent_description": agent_info.get("description") or "",
         "duty": duty_prompt,
         "constraint": constraint_prompt,
         "few_shots": few_shots_prompt,
@@ -389,6 +435,9 @@ async def create_agent_config(
         "knowledge_base_summary": knowledge_base_summary,
         "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "user_id": user_id,
+        "agentfs_workspace_id": workspace_id or "",
+        "agentfs_workspace_path": agentfs_workspace_path,
+        "has_search_tool": has_search_tool,
     }
     system_prompt = Template(prompt_template["system_prompt"], undefined=StrictUndefined).render(render_kwargs)
 
@@ -623,6 +672,7 @@ async def create_agent_run_info(
         last_user_query=final_query,
         allow_memory_search=allow_memory_search,
         version_no=version_no,
+        workspace_id=workspace_id,
     )
 
     remote_mcp_list = await get_remote_mcp_server_list(tenant_id=tenant_id, is_need_auth=True)
