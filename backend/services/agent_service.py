@@ -136,21 +136,37 @@ def _build_agent_env(*, user_id: str, agent_id: str,
     env: dict = {}
     ws = getattr(agent_config, "workspace", None)
     if ws is None or getattr(ws, "required", False) is False:
-        return env
-
-    paths = []
-    for p in ws.paths:
-        if hasattr(p, "model_dump"):
-            d = p.model_dump()
-        elif hasattr(p, "dict"):
-            d = p.dict()
-        else:
-            d = dict(p)
-        d["path"] = _interpolate(
-            d["path"], user_id=user_id,
-            agent_id=str(agent_id), active_ws=workspace_id,
-        )
-        paths.append(d)
+        # No workspace block in agent config — but if the chat request already
+        # carries a workspace_id, the user clearly wants AgentFS access. Inject
+        # a sensible default whitelist so AgentFS-aware tools work without
+        # forcing every agent config to declare workspace metadata. This is
+        # the Phase 1 ergonomic; Phase 2 is exposing workspace.paths in the
+        # agent editor UI for fine-grained whitelists.
+        if not workspace_id:
+            return env
+        # Default whitelist scoped to the caller's user dir — covers any
+        # agent_id slot under it (the DB agent_id is an int while the
+        # workspace path uses the agent's variable_name string; broadening
+        # to the user level avoids that mismatch in Phase 1).
+        paths = [
+            {"path": f"/workspaces/{user_id}", "mode": "write"},
+            {"path": "/knowledge", "mode": "read"},
+            {"path": "/skill", "mode": "read"},
+        ]
+    else:
+        paths = []
+        for p in ws.paths:
+            if hasattr(p, "model_dump"):
+                d = p.model_dump()
+            elif hasattr(p, "dict"):
+                d = p.dict()
+            else:
+                d = dict(p)
+            d["path"] = _interpolate(
+                d["path"], user_id=user_id,
+                agent_id=str(agent_id), active_ws=workspace_id,
+            )
+            paths.append(d)
 
     ut, at = agentfs_service.derive_tokens(
         tenant=tenant,

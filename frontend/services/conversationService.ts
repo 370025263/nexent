@@ -747,6 +747,7 @@ export const conversationService = {
     }>; // Update to complete attachment information object array
     agent_id?: number; // Add agent_id parameter
     is_debug?: boolean; // Add debug mode parameter
+    workspace_id?: string | null; // AgentFS workspace name (active slide selection)
   }, signal?: AbortSignal) {
     try {
       // Construct request parameters
@@ -761,6 +762,13 @@ export const conversationService = {
       // Only include agent_id if it has a value
       if (params.agent_id !== undefined && params.agent_id !== null) {
         requestParams.agent_id = params.agent_id;
+      }
+
+      // Pass through the active AgentFS workspace, so the backend can derive
+      // a scoped agent_token and inject AGENTFS_URL/TENANT/TOKEN env into
+      // the agent runtime (consumed by AgentFSReadFileTool etc.).
+      if (params.workspace_id) {
+        requestParams.workspace_id = params.workspace_id;
       }
 
       const response = await fetch(API_ENDPOINTS.agent.run, {

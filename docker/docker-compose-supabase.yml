@@ -4,8 +4,8 @@ services:
     image: ${SUPABASE_KONG}
     restart: unless-stopped
     ports:
-      - "8000:8000/tcp"
-      - "8443:8443/tcp"
+      - "8003:8000/tcp"
+      - "8447:8443/tcp"
     volumes:
       - $ROOT_DIR/volumes/api/kong.yml:/home/kong/temp.yml
     networks:
