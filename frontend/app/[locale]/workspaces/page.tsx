@@ -69,7 +69,6 @@ export default function WorkspacesPage() {
 
   // ── create workspace modal ───────────────────────────────────────────────
   const [createOpen, setCreateOpen] = useState(false);
-  const [newAgentId, setNewAgentId] = useState("");
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
 
@@ -135,12 +134,12 @@ export default function WorkspacesPage() {
   const handleDeleteWorkspace = (ws: Workspace) => {
     modal.confirm({
       title: "Delete workspace",
-      content: `Delete "${ws.agent_id}/${ws.name}"? This cannot be undone.`,
+      content: `Delete "${ws.name}"? This cannot be undone.`,
       okText: "Delete",
       okButtonProps: { danger: true },
       onOk: async () => {
         try {
-          await deleteWorkspace(ws.user_id, ws.agent_id, ws.name);
+          await deleteWorkspace(ws.user_id, ws.name);
           message.success("Workspace deleted");
           if (selectedWs?.path === ws.path) {
             setSelectedWs(null);
@@ -158,16 +157,15 @@ export default function WorkspacesPage() {
 
   // ── create workspace ─────────────────────────────────────────────────────
   const handleCreate = async () => {
-    if (!newAgentId.trim() || !newName.trim()) {
-      message.warning("Agent ID and workspace name are required");
+    if (!newName.trim()) {
+      message.warning("Workspace name is required");
       return;
     }
     setCreating(true);
     try {
-      await createWorkspace(newAgentId.trim(), newName.trim());
+      await createWorkspace(newName.trim());
       message.success("Workspace created");
       setCreateOpen(false);
-      setNewAgentId("");
       setNewName("");
       loadWorkspaces();
     } catch (err) {
@@ -344,7 +342,7 @@ export default function WorkspacesPage() {
                   <List.Item.Meta
                     title={
                       <Text ellipsis className="text-sm">
-                        {ws.agent_id}/{ws.name}
+                        {ws.name}
                       </Text>
                     }
                   />
@@ -433,9 +431,20 @@ export default function WorkspacesPage() {
                           </Space>
                         }
                         description={
-                          entry.is_dir
-                            ? undefined
-                            : `${(entry.size / 1024).toFixed(1)} KB`
+                          <Space size={8}>
+                            {!entry.is_dir && (
+                              <span>{(entry.size / 1024).toFixed(1)} KB</span>
+                            )}
+                            <span className="text-xs text-gray-500">
+                              {entry.last_modifier_user_id
+                                ? `${entry.last_modifier_user_id.slice(0, 8)} · ${
+                                    entry.last_modified_at
+                                      ? new Date(entry.last_modified_at * 1000).toLocaleString()
+                                      : "—"
+                                  }`
+                                : "—"}
+                            </span>
+                          </Space>
                         }
                       />
                     </List.Item>
@@ -457,14 +466,6 @@ export default function WorkspacesPage() {
         okText="Create"
       >
         <Space direction="vertical" className="w-full" size="middle">
-          <div>
-            <label className="text-sm font-medium mb-1 block">Agent ID</label>
-            <Input
-              placeholder="e.g. my-agent"
-              value={newAgentId}
-              onChange={(e) => setNewAgentId(e.target.value)}
-            />
-          </div>
           <div>
             <label className="text-sm font-medium mb-1 block">Workspace name</label>
             <Input

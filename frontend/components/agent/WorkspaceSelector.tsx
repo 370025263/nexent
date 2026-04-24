@@ -52,11 +52,11 @@ export function WorkspaceSelector({
       <Option value="">(no workspace)</Option>
       {workspaces.map((ws) => (
         <Option
-          key={`${ws.agent_id}/${ws.name}`}
+          key={ws.name}
           value={ws.name}
-          title={`${ws.agent_id}/${ws.name}`}
+          title={ws.name}
         >
-          {ws.agent_id}/{ws.name}
+          {ws.name}
         </Option>
       ))}
     </Select>

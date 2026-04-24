@@ -19,7 +19,6 @@ const BASE = "/api/agentfs";
 
 export interface Workspace {
   user_id: string;
-  agent_id: string;
   name: string;
   path: string;
   owner: string;
@@ -34,6 +33,15 @@ export interface FileEntry {
   mtime: number;
   owner_user_id: string;
   shared_with: string[];
+  last_modifier_user_id: string | null;
+  last_modified_at: number | null;
+}
+
+export interface FileMeta {
+  path: string;
+  last_modifier_user_id?: string;
+  last_modified_at?: number;
+  size_bytes?: number;
 }
 
 export interface Grant {
@@ -117,11 +125,11 @@ export async function listWorkspaces(): Promise<Workspace[]> {
 }
 
 /**
- * Create a new workspace for the given agent.
+ * Create a new workspace.
  */
-export async function createWorkspace(agent_id: string, name: string): Promise<Workspace> {
+export async function createWorkspace(name: string): Promise<Workspace> {
   try {
-    return await postJson<Workspace>(`${BASE}/workspaces`, { agent_id, name });
+    return await postJson<Workspace>(`${BASE}/workspaces`, { name });
   } catch (err) {
     log.error("agentfsService.createWorkspace failed:", err);
     throw err;
@@ -133,12 +141,12 @@ export async function createWorkspace(agent_id: string, name: string): Promise<W
  */
 export async function deleteWorkspace(
   user_id: string,
-  agent_id: string,
-  name: string
+  name: string,
 ): Promise<void> {
   try {
-    await deleteReq(
-      `${BASE}/workspaces/${encodeURIComponent(user_id)}/${encodeURIComponent(agent_id)}/${encodeURIComponent(name)}`
+    await fetch(
+      `${BASE}/workspaces/${encodeURIComponent(user_id)}/${encodeURIComponent(name)}`,
+      { method: "DELETE" },
     );
   } catch (err) {
     log.error("agentfsService.deleteWorkspace failed:", err);
@@ -157,6 +165,20 @@ export async function listFiles(path: string): Promise<FileEntry[]> {
     return data.entries ?? [];
   } catch (err) {
     log.error("agentfsService.listFiles failed:", err);
+    throw err;
+  }
+}
+
+/**
+ * Fetch metadata for one or more file paths.
+ */
+export async function getFileMeta(paths: string[]): Promise<FileMeta[]> {
+  try {
+    const qs = paths.map(p => `path=${encodeURIComponent(p)}`).join("&");
+    const data = await getJson<{ meta: FileMeta[] }>(`${BASE}/files/meta?${qs}`);
+    return data.meta ?? [];
+  } catch (err) {
+    log.error("agentfsService.getFileMeta failed:", err);
     throw err;
   }
 }
