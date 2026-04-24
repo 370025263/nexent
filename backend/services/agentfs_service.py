@@ -34,12 +34,27 @@ def _client():
 
 
 def _headers(tenant: str, user_id: Optional[str] = None,
+             user_token: Optional[str] = None,
+             agent_token: Optional[str] = None,
              token: Optional[str] = None) -> dict:
+    """Build AgentFS authorization headers.
+
+    Back-compat: ``token=`` is a legacy alias for ``user_token=`` used by
+    existing call sites. New code should pass ``user_token=`` and (optionally)
+    ``agent_token=`` explicitly.
+    """
     h = {"X-Tenant": tenant}
+    if token is not None and user_token is None:
+        user_token = token
+    header_tok: Optional[str] = None
+    if user_token and agent_token:
+        header_tok = f"{user_token}:{agent_token}"
+    elif user_token:
+        header_tok = user_token
+    if header_tok:
+        h["X-Token"] = header_tok
     if user_id:
         h["X-User-Id"] = user_id
-    if token:
-        h["X-Token"] = token
     return h
 
 
@@ -89,6 +104,13 @@ def list_workspaces(*, tenant: str, user_token: str) -> list[dict]:
     if r.status_code != 200:
         raise AgentFSUnavailableError(f"workspaces {r.status_code}")
     return r.json()["workspaces"]
+
+
+def list_workspaces_for_user(*, tenant: str, user_id: str) -> list[dict]:
+    """List all workspaces owned by user_id. Returns the same dicts as
+    list_workspaces. Raises AgentFSUnavailableError on sidecar down."""
+    ut = _user_token(tenant, user_id)
+    return list_workspaces(tenant=tenant, user_token=ut)
 
 
 def create_workspace(*, tenant: str, user_token: str,
@@ -295,3 +317,173 @@ def get_file_meta(*, tenant: str, user_token: str, paths: list[str]) -> list[dic
     if r.status_code != 200:
         raise AgentFSUnavailableError(f"/files/meta {r.status_code}")
     return r.json()["meta"]
+
+
+# ---------------------------------------------------------------------------
+# KB management methods (N1)
+# ---------------------------------------------------------------------------
+
+def _err_message(r) -> str:
+    """Extract a human-readable error string from an httpx response."""
+    try:
+        return r.json().get("error") or r.text
+    except Exception:
+        return r.text
+
+
+def create_kb(*, tenant: str, user_token: str, name: str,
+              description: Optional[str] = None,
+              backend: Optional[str] = None,
+              processing: Optional[dict] = None,
+              tags: Optional[list] = None) -> dict:
+    """Create a KB in AgentFS. Raises ValueError on 409 conflict."""
+    body: dict = {"name": name}
+    if description is not None:
+        body["description"] = description
+    if backend is not None:
+        body["backend"] = backend
+    if processing is not None:
+        body["processing"] = processing
+    if tags is not None:
+        body["tags"] = tags
+    try:
+        with _client() as c:
+            r = c.post("/kb", headers=_headers(tenant, user_token=user_token),
+                       json=body)
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 201:
+        return r.json()
+    if r.status_code == 409:
+        raise ValueError("kb exists")
+    if r.status_code == 400:
+        raise ValueError(_err_message(r))
+    raise AgentFSUnavailableError(f"POST /kb {r.status_code}: {_err_message(r)}")
+
+
+def get_kb_info(*, tenant: str, user_token: str, name: str) -> dict:
+    """Fetch metadata for a single KB. Raises FileNotFoundError on 404."""
+    try:
+        with _client() as c:
+            r = c.get(f"/kb/{name}",
+                      headers=_headers(tenant, user_token=user_token))
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 200:
+        return r.json()
+    if r.status_code == 404:
+        raise FileNotFoundError(name)
+    raise AgentFSUnavailableError(f"GET /kb/{name} {r.status_code}: {_err_message(r)}")
+
+
+def delete_kb(*, tenant: str, user_token: str, name: str,
+              force: bool = True) -> None:
+    """Delete a KB. Raises AgentFSForbiddenError on 403, FileNotFoundError on 404."""
+    qs = "true" if force else "false"
+    try:
+        with _client() as c:
+            r = c.delete(f"/kb/{name}?force={qs}",
+                         headers=_headers(tenant, user_token=user_token))
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 204:
+        return
+    if r.status_code == 404:
+        raise FileNotFoundError(name)
+    if r.status_code == 403:
+        raise AgentFSForbiddenError("not owner")
+    raise AgentFSUnavailableError(f"DELETE /kb/{name} {r.status_code}: {_err_message(r)}")
+
+
+def sync_kb(*, tenant: str, user_token: str, name: str,
+            force: bool = False) -> dict:
+    """Trigger a sync of a KB directory. Returns the enqueue response."""
+    try:
+        with _client() as c:
+            r = c.post("/kb/sync",
+                       headers=_headers(tenant, user_token=user_token),
+                       json={"name": name, "force": force})
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 202:
+        return r.json()
+    if r.status_code == 404:
+        raise FileNotFoundError(name)
+    raise AgentFSUnavailableError(f"POST /kb/sync {r.status_code}: {_err_message(r)}")
+
+
+def get_kb_status(*, tenant: str, user_token: str, name: str) -> dict:
+    """Poll processing status for a KB."""
+    try:
+        with _client() as c:
+            r = c.get(f"/kb/{name}/status",
+                      headers=_headers(tenant, user_token=user_token))
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 200:
+        return r.json()
+    if r.status_code == 404:
+        raise FileNotFoundError(name)
+    raise AgentFSUnavailableError(f"GET /kb/{name}/status {r.status_code}: {_err_message(r)}")
+
+
+def reprocess_kb_file(*, tenant: str, user_id: str, name: str,
+                      path: Optional[str] = None,
+                      recursive: bool = False) -> dict:
+    """Re-trigger processing for a file (or all files) in a KB.
+
+    Requires a scoped agent_token for the ``/knowledge/<name>`` directory.
+    """
+    ut, agent = derive_tokens(
+        tenant=tenant, user_id=user_id,
+        paths=[{"path": f"/knowledge/{name}", "mode": "write"}],
+        expires_in=60,
+    )
+    body: dict = {}
+    if path is not None:
+        body["path"] = path
+    if recursive:
+        body["recursive"] = True
+    try:
+        with _client() as c:
+            r = c.post(f"/kb/{name}/reprocess",
+                       headers=_headers(tenant, user_token=ut, agent_token=agent),
+                       json=body)
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 202:
+        return r.json()
+    if r.status_code == 404:
+        raise FileNotFoundError(name)
+    if r.status_code == 403:
+        raise AgentFSForbiddenError("denied")
+    raise AgentFSUnavailableError(f"POST /kb/{name}/reprocess {r.status_code}: {_err_message(r)}")
+
+
+def upload_kb_file(*, tenant: str, user_id: str, name: str,
+                   filename: str, content: bytes,
+                   content_type: str = "application/octet-stream") -> dict:
+    """Upload a file into ``/knowledge/<name>/`` via the AgentFS /upload endpoint."""
+    from urllib.parse import quote
+    ut, agent = derive_tokens(
+        tenant=tenant, user_id=user_id,
+        paths=[{"path": f"/knowledge/{name}", "mode": "write"}],
+        expires_in=60,
+    )
+    target = f"/knowledge/{name}/{filename.lstrip('/')}"
+    qs = quote(target, safe="")
+    headers = _headers(tenant, user_token=ut, agent_token=agent)
+    headers["Content-Type"] = content_type
+    try:
+        with _client() as c:
+            r = c.post(f"/upload?path={qs}", headers=headers, content=content)
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 200:
+        return r.json() if r.text else {"uploaded": [{"path": target,
+                                                      "size": len(content)}]}
+    if r.status_code == 404:
+        raise FileNotFoundError(name)
+    if r.status_code == 403:
+        raise AgentFSForbiddenError("denied")
+    raise AgentFSUnavailableError(f"POST /upload {r.status_code}: {_err_message(r)}")
