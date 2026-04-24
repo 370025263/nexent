@@ -121,9 +121,8 @@ def delete_workspace(user_id: str = PathParam(...),
 def files_list(path: str = Query(...),
                user_tenant: tuple = Depends(require_user)):
     user_id, tenant_id = user_tenant
-    ut = _user_token_for(tenant_id, user_id)
     try:
-        entries = agentfs_service.list_files(tenant=tenant_id, user_token=ut, path=path)
+        entries = agentfs_service.list_files(tenant=tenant_id, user_id=user_id, path=path)
     except FileNotFoundError:
         raise HTTPException(HTTPStatus.NOT_FOUND, "not found")
     except AgentFSForbiddenError:
@@ -139,7 +138,8 @@ async def files_upload(request: Request,
                        file: UploadFile = File(...),
                        user_tenant: tuple = Depends(require_user)):
     user_id, tenant_id = user_tenant
-    ut = _user_token_for(tenant_id, user_id)
+    tok = agentfs_service._scoped_agent_token(
+        tenant=tenant_id, user_id=user_id, path=path, need_write=True)
     # Forward multipart to agentfs sidecar
     content = await file.read()
     try:
@@ -147,7 +147,7 @@ async def files_upload(request: Request,
                                      timeout=AGENTFS_REQUEST_TIMEOUT) as c:
             r = await c.post(
                 "/upload", params={"path": path},
-                headers={"X-Tenant": tenant_id, "X-Token": ut},
+                headers={"X-Tenant": tenant_id, "X-Token": tok},
                 files={"file": (file.filename, content, file.content_type)},
             )
     except httpx.HTTPError as e:
@@ -168,8 +168,9 @@ async def files_preview(path: str = Query(...),
                         range: Optional[str] = Header(None),
                         user_tenant: tuple = Depends(require_user)):
     user_id, tenant_id = user_tenant
-    ut = _user_token_for(tenant_id, user_id)
-    headers = {"X-Tenant": tenant_id, "X-Token": ut}
+    tok = agentfs_service._scoped_agent_token(
+        tenant=tenant_id, user_id=user_id, path=path, need_write=False)
+    headers = {"X-Tenant": tenant_id, "X-Token": tok}
     if range:
         headers["Range"] = range
     try:
@@ -196,9 +197,8 @@ async def files_preview(path: str = Query(...),
 @router.post("/files/grant")
 def files_grant(req: GrantReq, user_tenant: tuple = Depends(require_user)):
     user_id, tenant_id = user_tenant
-    ut = _user_token_for(tenant_id, user_id)
     try:
-        g = agentfs_service.grant(tenant=tenant_id, user_token=ut,
+        g = agentfs_service.grant(tenant=tenant_id, user_id=user_id,
                                   path=req.path,
                                   grantee_user_id=req.grantee_user_id,
                                   mode=req.mode,
@@ -215,9 +215,8 @@ def files_grant(req: GrantReq, user_tenant: tuple = Depends(require_user)):
 @router.post("/files/revoke")
 def files_revoke(req: RevokeReq, user_tenant: tuple = Depends(require_user)):
     user_id, tenant_id = user_tenant
-    ut = _user_token_for(tenant_id, user_id)
     try:
-        agentfs_service.revoke(tenant=tenant_id, user_token=ut,
+        agentfs_service.revoke(tenant=tenant_id, user_id=user_id,
                                path=req.path,
                                grantee_user_id=req.grantee_user_id)
     except AgentFSForbiddenError:
@@ -233,9 +232,8 @@ def files_revoke(req: RevokeReq, user_tenant: tuple = Depends(require_user)):
 def files_share_ls(path: str = Query(...),
                    user_tenant: tuple = Depends(require_user)):
     user_id, tenant_id = user_tenant
-    ut = _user_token_for(tenant_id, user_id)
     try:
-        grants = agentfs_service.share_ls(tenant=tenant_id, user_token=ut, path=path)
+        grants = agentfs_service.share_ls(tenant=tenant_id, user_id=user_id, path=path)
     except AgentFSForbiddenError:
         raise HTTPException(HTTPStatus.FORBIDDEN, "not owner")
     except FileNotFoundError:

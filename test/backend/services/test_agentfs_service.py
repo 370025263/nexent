@@ -106,15 +106,33 @@ def test_user_token_cache_hits_twice(mock_client_cls):
     assert mock.post.call_count == 1
 
 
+@patch("services.agentfs_service._scoped_agent_token", return_value="ut:at")
 @patch("services.agentfs_service.httpx.Client")
-def test_grant_404_maps_to_file_not_found(mock_client_cls):
+def test_list_files_returns_entries(mock_client_cls, mock_scoped):
+    """list_files returns the entries array from sidecar on 200."""
+    mock = MagicMock()
+    mock_client_cls.return_value.__enter__.return_value = mock
+    mock.get.return_value = MagicMock(status_code=200, json=lambda: {
+        "entries": [{"name": "note.md", "size": 10}]})
+    entries = agentfs_service.list_files(
+        tenant="t1", user_id="u1", path="/workspaces/u1/ws1")
+    assert len(entries) == 1
+    assert entries[0]["name"] == "note.md"
+    mock_scoped.assert_called_once_with(
+        tenant="t1", user_id="u1",
+        path="/workspaces/u1/ws1", need_write=False)
+
+
+@patch("services.agentfs_service._scoped_agent_token", return_value="ut:at")
+@patch("services.agentfs_service.httpx.Client")
+def test_grant_404_maps_to_file_not_found(mock_client_cls, mock_scoped):
     """404 from /grant raises built-in FileNotFoundError."""
     mock = MagicMock()
     mock_client_cls.return_value.__enter__.return_value = mock
     mock.post.return_value = MagicMock(
         status_code=404, json=lambda: {"error": "path not found"})
     with pytest.raises(FileNotFoundError):
-        agentfs_service.grant(tenant="t1", user_token="ut",
+        agentfs_service.grant(tenant="t1", user_id="u1",
                               path="/nope", grantee_user_id="u2",
                               mode="read", expires_in=None)
 
@@ -164,25 +182,27 @@ def test_list_kbs_unavailable(mock_client_cls):
         agentfs_service.list_kbs(tenant="t1", user_token="ut")
 
 
+@patch("services.agentfs_service._scoped_agent_token", return_value="ut:at")
 @patch("services.agentfs_service.httpx.Client")
-def test_revoke_403_maps_to_forbidden(mock_client_cls):
+def test_revoke_403_maps_to_forbidden(mock_client_cls, mock_scoped):
     """403 from /revoke raises AgentFSForbiddenError."""
     mock = MagicMock()
     mock_client_cls.return_value.__enter__.return_value = mock
     mock.post.return_value = MagicMock(status_code=403)
     with pytest.raises(AgentFSForbiddenError):
-        agentfs_service.revoke(tenant="t1", user_token="ut",
+        agentfs_service.revoke(tenant="t1", user_id="u1",
                                path="/x", grantee_user_id="u2")
 
 
+@patch("services.agentfs_service._scoped_agent_token", return_value="ut:at")
 @patch("services.agentfs_service.httpx.Client")
-def test_share_ls_returns_grants(mock_client_cls):
+def test_share_ls_returns_grants(mock_client_cls, mock_scoped):
     """share_ls returns the grants array on 200."""
     mock = MagicMock()
     mock_client_cls.return_value.__enter__.return_value = mock
     mock.get.return_value = MagicMock(status_code=200, json=lambda: {
         "grants": [{"grantee": "u2", "mode": "read"}]})
-    grants = agentfs_service.share_ls(tenant="t1", user_token="ut", path="/p")
+    grants = agentfs_service.share_ls(tenant="t1", user_id="u1", path="/p")
     assert grants[0]["grantee"] == "u2"
 
 
@@ -239,6 +259,52 @@ def test_get_file_meta_unavailable_raises(mock_client_cls):
             tenant="t1", user_token="ut",
             paths=["/workspaces/u1/ws1/f.txt"],
         )
+
+
+@patch("services.agentfs_service.derive_tokens", return_value=("ut", "at"))
+def test_scoped_agent_token_workspace_path(mock_derive):
+    """_scoped_agent_token scopes to the 3-segment workspace prefix."""
+    tok = agentfs_service._scoped_agent_token(
+        tenant="t1", user_id="u1",
+        path="/workspaces/u1/ws1/subdir/file.md",
+        need_write=False,
+    )
+    assert tok == "ut:at"
+    mock_derive.assert_called_once_with(
+        tenant="t1", user_id="u1",
+        paths=[{"path": "/workspaces/u1/ws1", "mode": "read"}],
+        expires_in=60,
+    )
+
+
+@patch("services.agentfs_service.derive_tokens", return_value=("ut", "at"))
+def test_scoped_agent_token_write_mode(mock_derive):
+    """_scoped_agent_token uses write mode when need_write=True."""
+    agentfs_service._scoped_agent_token(
+        tenant="t1", user_id="u1",
+        path="/workspaces/u1/ws1",
+        need_write=True,
+    )
+    mock_derive.assert_called_once_with(
+        tenant="t1", user_id="u1",
+        paths=[{"path": "/workspaces/u1/ws1", "mode": "write"}],
+        expires_in=60,
+    )
+
+
+@patch("services.agentfs_service.derive_tokens", return_value=("ut", "at"))
+def test_scoped_agent_token_non_workspace_path(mock_derive):
+    """_scoped_agent_token uses the raw path for non-workspace paths."""
+    agentfs_service._scoped_agent_token(
+        tenant="t1", user_id="u1",
+        path="/knowledge/docs",
+        need_write=False,
+    )
+    mock_derive.assert_called_once_with(
+        tenant="t1", user_id="u1",
+        paths=[{"path": "/knowledge/docs", "mode": "read"}],
+        expires_in=60,
+    )
 
 
 def test_build_agent_env_expands_grants_into_paths(monkeypatch):

@@ -124,11 +124,43 @@ def delete_workspace(*, tenant: str, user_token: str,
         raise AgentFSUnavailableError(f"DELETE /workspaces {r.status_code}")
 
 
-def list_files(*, tenant: str, user_token: str, path: str) -> list[dict]:
+def _scoped_agent_token(*, tenant: str, user_id: str,
+                        path: str, need_write: bool) -> str:
+    """Spawn a short-lived (60s) agent_token scoped to one specific path.
+
+    Used by the HTTP proxy layer to call sidecar file-content endpoints
+    (/list, /preview, /upload, /grant, /revoke) on behalf of a user_token
+    holder. The sidecar rejects bare user_tokens on those endpoints since
+    Task 7, so we construct a fresh agent_token per request with a tight
+    scope and tight TTL.
+
+    Returns the combined "user_token:agent_token" string ready for X-Token.
+    """
+    mode = "write" if need_write else "read"
+    # If the path is under /workspaces/<owner>/<ws>/..., scope to that specific
+    # workspace prefix so the token is valid for the target and still respects
+    # the umbrella ban (whitelist must be >= 3 segments under /workspaces/).
+    parts = [p for p in path.split("/") if p]
+    if len(parts) >= 3 and parts[0] == "workspaces":
+        scope = f"/workspaces/{parts[1]}/{parts[2]}"
+    else:
+        # Non-workspace path (e.g. /knowledge/...), use it directly
+        scope = path
+    ut, at = derive_tokens(
+        tenant=tenant, user_id=user_id,
+        paths=[{"path": scope, "mode": mode}],
+        expires_in=60,
+    )
+    return f"{ut}:{at}"
+
+
+def list_files(*, tenant: str, user_id: str, path: str) -> list[dict]:
+    tok = _scoped_agent_token(tenant=tenant, user_id=user_id,
+                              path=path, need_write=False)
     try:
         with _client() as c:
             r = c.get("/list", params={"path": path},
-                      headers=_headers(tenant, token=user_token))
+                      headers=_headers(tenant, token=tok))
     except httpx.HTTPError as e:
         raise AgentFSUnavailableError(str(e)) from e
     if r.status_code == 404:
@@ -140,11 +172,13 @@ def list_files(*, tenant: str, user_token: str, path: str) -> list[dict]:
     return r.json()["entries"]
 
 
-def grant(*, tenant: str, user_token: str, path: str,
+def grant(*, tenant: str, user_id: str, path: str,
           grantee_user_id: str, mode: str, expires_in: Optional[int]) -> dict:
+    tok = _scoped_agent_token(tenant=tenant, user_id=user_id,
+                              path=path, need_write=True)
     try:
         with _client() as c:
-            r = c.post("/grant", headers=_headers(tenant, token=user_token),
+            r = c.post("/grant", headers=_headers(tenant, token=tok),
                        json={"path": path, "grantee_user_id": grantee_user_id,
                              "mode": mode, "expires_in": expires_in})
     except httpx.HTTPError as e:
@@ -158,11 +192,13 @@ def grant(*, tenant: str, user_token: str, path: str,
     return r.json()
 
 
-def revoke(*, tenant: str, user_token: str, path: str,
+def revoke(*, tenant: str, user_id: str, path: str,
            grantee_user_id: str) -> None:
+    tok = _scoped_agent_token(tenant=tenant, user_id=user_id,
+                              path=path, need_write=True)
     try:
         with _client() as c:
-            r = c.post("/revoke", headers=_headers(tenant, token=user_token),
+            r = c.post("/revoke", headers=_headers(tenant, token=tok),
                        json={"path": path, "grantee_user_id": grantee_user_id})
     except httpx.HTTPError as e:
         raise AgentFSUnavailableError(str(e)) from e
@@ -174,11 +210,13 @@ def revoke(*, tenant: str, user_token: str, path: str,
         raise AgentFSUnavailableError(f"/revoke {r.status_code}")
 
 
-def share_ls(*, tenant: str, user_token: str, path: str) -> list[dict]:
+def share_ls(*, tenant: str, user_id: str, path: str) -> list[dict]:
+    tok = _scoped_agent_token(tenant=tenant, user_id=user_id,
+                              path=path, need_write=False)
     try:
         with _client() as c:
             r = c.get("/share_ls", params={"path": path},
-                      headers=_headers(tenant, token=user_token))
+                      headers=_headers(tenant, token=tok))
     except httpx.HTTPError as e:
         raise AgentFSUnavailableError(str(e)) from e
     if r.status_code == 403:
