@@ -292,3 +292,137 @@ def list_kbs(user_tenant: tuple = Depends(require_user)):
     except AgentFSUnavailableError as e:
         raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
     return JSONResponse(status_code=HTTPStatus.OK, content={"kbs": kbs})
+
+
+# ---------- kb management (N1) ----------
+
+class CreateKbReq(BaseModel):
+    name: str
+    description: Optional[str] = None
+    backend: Optional[str] = None
+    processing: Optional[dict] = None
+    tags: Optional[list] = None
+
+
+class SyncKbReq(BaseModel):
+    name: str
+    force: bool = False
+
+
+class ReprocessReq(BaseModel):
+    path: Optional[str] = None
+    recursive: bool = False
+
+
+@router.post("/kb", status_code=HTTPStatus.CREATED)
+def create_kb(req: CreateKbReq, user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
+    ut = _user_token_for(tenant_id, user_id)
+    try:
+        meta = agentfs_service.create_kb(
+            tenant=tenant_id, user_token=ut,
+            name=req.name, description=req.description,
+            backend=req.backend, processing=req.processing, tags=req.tags,
+        )
+    except ValueError as e:
+        raise HTTPException(HTTPStatus.CONFLICT, str(e))
+    except AgentFSUnavailableError as e:
+        raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+    return JSONResponse(status_code=HTTPStatus.CREATED, content=meta)
+
+
+@router.get("/kb/{name}/status")
+def kb_status(name: str = PathParam(...),
+              user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
+    ut = _user_token_for(tenant_id, user_id)
+    try:
+        s = agentfs_service.get_kb_status(tenant=tenant_id, user_token=ut, name=name)
+    except FileNotFoundError:
+        raise HTTPException(HTTPStatus.NOT_FOUND, "kb not found")
+    except AgentFSUnavailableError as e:
+        raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+    return JSONResponse(status_code=HTTPStatus.OK, content=s)
+
+
+@router.get("/kb/{name}")
+def get_kb(name: str = PathParam(...),
+           user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
+    ut = _user_token_for(tenant_id, user_id)
+    try:
+        meta = agentfs_service.get_kb_info(tenant=tenant_id, user_token=ut, name=name)
+    except FileNotFoundError:
+        raise HTTPException(HTTPStatus.NOT_FOUND, "kb not found")
+    except AgentFSUnavailableError as e:
+        raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+    return JSONResponse(status_code=HTTPStatus.OK, content=meta)
+
+
+@router.delete("/kb/{name}")
+def delete_kb(name: str = PathParam(...), force: bool = True,
+              user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
+    ut = _user_token_for(tenant_id, user_id)
+    try:
+        agentfs_service.delete_kb(tenant=tenant_id, user_token=ut,
+                                  name=name, force=force)
+    except FileNotFoundError:
+        raise HTTPException(HTTPStatus.NOT_FOUND, "kb not found")
+    except AgentFSForbiddenError:
+        raise HTTPException(HTTPStatus.FORBIDDEN, "not owner")
+    except AgentFSUnavailableError as e:
+        raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+    return Response(status_code=HTTPStatus.NO_CONTENT)
+
+
+@router.post("/kb/sync", status_code=HTTPStatus.ACCEPTED)
+def sync_kb(req: SyncKbReq, user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
+    ut = _user_token_for(tenant_id, user_id)
+    try:
+        r = agentfs_service.sync_kb(tenant=tenant_id, user_token=ut,
+                                    name=req.name, force=req.force)
+    except FileNotFoundError:
+        raise HTTPException(HTTPStatus.NOT_FOUND, "kb not found")
+    except AgentFSUnavailableError as e:
+        raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+    return JSONResponse(status_code=HTTPStatus.ACCEPTED, content=r)
+
+
+@router.post("/kb/{name}/reprocess", status_code=HTTPStatus.ACCEPTED)
+def reprocess_kb(name: str, req: ReprocessReq,
+                 user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
+    try:
+        r = agentfs_service.reprocess_kb_file(
+            tenant=tenant_id, user_id=user_id, name=name,
+            path=req.path, recursive=req.recursive,
+        )
+    except FileNotFoundError:
+        raise HTTPException(HTTPStatus.NOT_FOUND, "not found")
+    except AgentFSForbiddenError:
+        raise HTTPException(HTTPStatus.FORBIDDEN, "denied")
+    except AgentFSUnavailableError as e:
+        raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+    return JSONResponse(status_code=HTTPStatus.ACCEPTED, content=r)
+
+
+@router.post("/kb/{name}/files/upload")
+async def kb_file_upload(name: str, file: UploadFile = File(...),
+                         user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
+    content = await file.read()
+    try:
+        r = agentfs_service.upload_kb_file(
+            tenant=tenant_id, user_id=user_id, name=name,
+            filename=file.filename, content=content,
+            content_type=file.content_type or "application/octet-stream",
+        )
+    except FileNotFoundError:
+        raise HTTPException(HTTPStatus.NOT_FOUND, "kb not found")
+    except AgentFSForbiddenError:
+        raise HTTPException(HTTPStatus.FORBIDDEN, "denied")
+    except AgentFSUnavailableError as e:
+        raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+    return JSONResponse(status_code=HTTPStatus.OK, content=r)
