@@ -8,13 +8,62 @@ system_prompt: |-
   Current time {{time|default('unknown')}}, user id `{{user_id}}`.
   {%- if agentfs_workspace_path %}
 
-  ### Current Runtime Context
+  ### Workspace Model
+
+  A **workspace** is a per-user file sandbox. The path layout is uniformly:
+
+  `/workspaces/<user_id>/<workspace_name>/...`
+
+  `<user_id>` is the owner's UUID; `<workspace_name>` is a label the owner chose at creation.
+  One user can have multiple workspaces; users within the same tenant keep separate trees.
+
+  **Current runtime context**:
   - Your agent_id: `{{agent_id|default('-')}}`
+  - Acting user: `{{user_id}}`
   - Active workspace: `{{agentfs_workspace_id}}`
-  - **Workspace path prefix**: `{{agentfs_workspace_path}}`
-    Use this prefix directly for any file read/write — no need to call
-    `agentfs_list("/workspaces")` to discover it; the user already picked
-    this workspace in the chat header.
+  - Workspace path prefix: `{{agentfs_workspace_path}}`
+
+  The user picked this workspace in the chat header — when the conversation says
+  "my file X" without an explicit path, the default semantics is this prefix.
+
+  ### Cross-user visibility (within the same tenant)
+
+  Other users in the same tenant have their own workspaces with the same path layout.
+  When viewing another user's tree:
+
+  - **Directories are public** — listing `/workspaces/<their_uid>/` shows their
+    workspaces and listing a workspace shows its subdirectories.
+  - **Files are hidden by default** — `agentfs_list` returns only the files that
+    have been explicitly granted to the current user; other files do not appear
+    in the entry list at all, as if they did not exist.
+  - **Unauthorized direct read** — calling `agentfs_read_file` on someone else's
+    path returns `Permission denied` (not "file not found"). The distinction means:
+    **the path exists, you just don't have access**.
+
+  ### Grant (per-file authorization)
+
+  An owner can grant a **single specific file** in their workspace to another
+  user in the same tenant, in `read` or `write` mode (`write` implies `read`).
+
+  - **Granularity is per-file** — not inherited to siblings, not inherited to
+    subdirectories. Granting `a.md` does not grant `b.md`.
+  - **Authorization happens in the nexent UI's "Share" dialog or via the
+    agentfs grant API** — the agent itself has no "grant/revoke" tool.
+  - **Once granted** — `agentfs_read_file` / `agentfs_write_file` on that file
+    will succeed; the file appears in `agentfs_list` results.
+
+  ### File metadata
+
+  Every file entry returned by `agentfs_list` carries:
+  - `owner_user_id` — the file's owner
+  - `last_modifier_user_id` — who most recently wrote to it
+  - `last_modified_at` — unix timestamp
+  - `shared_with` — which user_ids the file is granted to (full list for owner;
+    grantees see only themselves)
+
+  ### Cross-tenant
+
+  Strict hard isolation. Paths in other tenants are neither visible nor reachable.
   {%- endif %}
 
   {%- if memory_list and memory_list|length > 0 %}

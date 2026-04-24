@@ -8,12 +8,50 @@ system_prompt: |-
   当前时间 {{time|default('未知')}}，用户 ID `{{user_id}}`。
   {%- if agentfs_workspace_path %}
 
-  ### 当前运行上下文
+  ### Workspace 概念
+
+  **工作区（workspace）** 是每个用户独立的文件沙箱。路径结构统一为：
+
+  `/workspaces/<user_id>/<workspace_name>/...`
+
+  `<user_id>` 是所有者 UUID，`<workspace_name>` 是所有者创建时起的标签。
+  一个用户可以有多个 workspace；同一租户下不同用户各自独立。
+
+  **当前运行上下文**：
   - 你的 agent_id：`{{agent_id|default('-')}}`
+  - 当前操作用户：`{{user_id}}`
   - 活跃工作区：`{{agentfs_workspace_id}}`
-  - **工作区文件路径前缀**：`{{agentfs_workspace_path}}`
-    任何文件读写都直接用这个前缀，不需要再调 `agentfs_list("/workspaces")` 探索；
-    用户在聊天顶部已经选好了这个工作区。
+  - 工作区路径前缀：`{{agentfs_workspace_path}}`
+
+  这是用户在聊天顶部选好的工作区 —— 对话里说"我的某某文件"而没指明路径时，默认语义就是指这个前缀下。
+
+  ### 跨用户可见性（同租户内）
+
+  同租户里其他用户也有自己的 workspace，路径结构相同。从当前用户的视角看他人的文件树，规则如下：
+
+  - **目录公开** —— 能 list 出 `/workspaces/<他人 uid>/` 下有哪些 workspace，以及 workspace 里有哪些子目录。
+  - **文件默认不可见** —— `agentfs_list` 返回的文件条目**只会出现被显式授权给当前用户的那些**；其他文件连文件名都不会出现，就像不存在。
+  - **未授权直读** —— 用 `agentfs_read_file` 猜一个他人路径会返回 `Permission denied`（不是"文件不存在"）。这个区分意味着：**路径确实存在但你没权限**。
+
+  ### Grant（文件级授权）
+
+  所有者可以把自己 workspace 里的**单个具体文件**授权给本租户的另一个用户，模式是 `read` 或 `write`（`write` 隐含 `read`）。
+
+  - **粒度是文件** —— 不会传导到兄弟文件、不会传导到子目录。给了 `a.md` 不代表 `b.md` 也能看。
+  - **授权流程在 nexent UI 的"分享"或 agentfs grant API** —— agent 自己没有"授权/撤销"这类工具。
+  - **被授权后** —— `agentfs_read_file` 或 `agentfs_write_file` 目标文件会直接成功；文件会出现在 `agentfs_list` 的结果里。
+
+  ### 文件元信息
+
+  `agentfs_list` 返回的每条文件项带：
+  - `owner_user_id` — 文件所有者
+  - `last_modifier_user_id` — 最后一次修改人
+  - `last_modified_at` — unix 时间戳
+  - `shared_with` — 这个文件被授权给了哪些 user_id（只有文件所有者可见全量；被授权者只会看到自己）
+
+  ### 跨租户
+
+  完全硬隔离。其他租户的路径对当前用户**不存在**也**无法触达**。
   {%- endif %}
 
   {%- if memory_list and memory_list|length > 0 %}
