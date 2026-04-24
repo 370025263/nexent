@@ -41,9 +41,8 @@ def test_derive_tokens_happy_path(mock_client_cls):
     ]
     agentfs_service._USER_TOKEN_CACHE.clear()
     ut, at = agentfs_service.derive_tokens(
-        tenant="t1", user_id="u1", agent_id="a1",
-        workspace_id="ws1",
-        paths=[{"path": "/workspaces/u1/a1/ws1", "mode": "write"}],
+        tenant="t1", user_id="u1",
+        paths=[{"path": "/workspaces/u1/ws1", "mode": "write"}],
         expires_in=60,
     )
     assert ut == "ut"
@@ -59,8 +58,8 @@ def test_derive_tokens_sidecar_down(mock_client_cls):
     agentfs_service._USER_TOKEN_CACHE.clear()
     with pytest.raises(AgentFSUnavailableError):
         agentfs_service.derive_tokens(
-            tenant="t1", user_id="u1", agent_id="a1",
-            workspace_id=None, paths=[], expires_in=None,
+            tenant="t1", user_id="u1",
+            paths=[], expires_in=None,
         )
 
 
@@ -76,8 +75,7 @@ def test_spawn_forbidden_maps_to_forbidden_error(mock_client_cls):
     agentfs_service._USER_TOKEN_CACHE.clear()
     with pytest.raises(AgentFSForbiddenError):
         agentfs_service.derive_tokens(
-            tenant="t1", user_id="u1", agent_id="a1",
-            workspace_id=None,
+            tenant="t1", user_id="u1",
             paths=[{"path": "/", "mode": "write"}], expires_in=None,
         )
 
@@ -130,7 +128,7 @@ def test_create_workspace_409_maps_to_value_error(mock_client_cls):
         status_code=409, json=lambda: {"error": "workspace exists"})
     with pytest.raises(ValueError):
         agentfs_service.create_workspace(tenant="t1", user_token="ut",
-                                         agent_id="a", name="dup")
+                                         name="dup")
 
 
 @patch("services.agentfs_service.httpx.Client")
@@ -153,7 +151,7 @@ def test_delete_workspace_404_maps_to_file_not_found(mock_client_cls):
     mock.request.return_value = MagicMock(status_code=404)
     with pytest.raises(FileNotFoundError):
         agentfs_service.delete_workspace(tenant="t1", user_token="ut",
-                                         user_id="u1", agent_id="a1", name="ws1")
+                                         user_id="u1", name="ws1")
 
 
 @patch("services.agentfs_service.httpx.Client")
@@ -204,3 +202,40 @@ def test_kb_search_as_user_acquires_token_and_delegates(mock_client_cls):
     assert r["total"] == 0
     # First POST is /token/new, second is /kb/search
     assert mock.post.call_count == 2
+
+
+@patch("services.agentfs_service.httpx.Client")
+def test_get_file_meta_returns_meta_list(mock_client_cls):
+    """get_file_meta returns the meta list from sidecar on 200."""
+    mock = MagicMock()
+    mock_client_cls.return_value.__enter__.return_value = mock
+    mock.get.return_value = MagicMock(
+        status_code=200,
+        json=lambda: {"meta": [{"path": "/workspaces/u1/ws1/f.txt", "size": 42}]},
+    )
+    result = agentfs_service.get_file_meta(
+        tenant="t1", user_token="ut",
+        paths=["/workspaces/u1/ws1/f.txt"],
+    )
+    assert len(result) == 1
+    assert result[0]["size"] == 42
+
+
+def test_get_file_meta_empty_paths_returns_empty():
+    """get_file_meta with empty path list returns [] without calling sidecar."""
+    result = agentfs_service.get_file_meta(
+        tenant="t1", user_token="ut", paths=[])
+    assert result == []
+
+
+@patch("services.agentfs_service.httpx.Client")
+def test_get_file_meta_unavailable_raises(mock_client_cls):
+    """Non-200 from /files/meta raises AgentFSUnavailableError."""
+    mock = MagicMock()
+    mock_client_cls.return_value.__enter__.return_value = mock
+    mock.get.return_value = MagicMock(status_code=503, text="down")
+    with pytest.raises(AgentFSUnavailableError):
+        agentfs_service.get_file_meta(
+            tenant="t1", user_token="ut",
+            paths=["/workspaces/u1/ws1/f.txt"],
+        )

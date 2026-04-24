@@ -53,8 +53,8 @@ def test_list_workspaces_happy(mock_user, mock_ut, mock_svc, client):
     mock_user.return_value = ("u1", "tenant1")
     mock_ut.return_value = "ut"
     mock_svc.list_workspaces.return_value = [
-        {"user_id": "u1", "agent_id": "a1", "name": "ws1",
-         "path": "/workspaces/u1/a1/ws1", "owner": "u1",
+        {"user_id": "u1", "name": "ws1",
+         "path": "/workspaces/u1/ws1", "owner": "u1",
          "created_at": 0, "size_bytes": 0}
     ]
     r = client.get("/agentfs/workspaces",
@@ -86,7 +86,7 @@ def test_create_workspace_conflict_returns_409(mock_user, mock_ut, mock_svc, cli
     mock_svc.create_workspace.side_effect = ValueError("exists")
     r = client.post("/agentfs/workspaces",
                     headers={"Authorization": "Bearer fake"},
-                    json={"agent_id": "a1", "name": "ws1"})
+                    json={"name": "ws1"})
     assert r.status_code == 409
 
 
@@ -104,7 +104,7 @@ def test_unauthorized_token_returns_401(mock_user, client):
 def test_delete_workspace_non_owner_403(mock_user, client):
     """Deleting a workspace owned by another user returns 403 without touching service."""
     mock_user.return_value = ("u1", "tenant1")  # caller is u1, path says u2
-    r = client.delete("/agentfs/workspaces/u2/a1/ws1",
+    r = client.delete("/agentfs/workspaces/u2/ws1",
                       headers={"Authorization": "Bearer fake"})
     assert r.status_code == 403
 
@@ -206,3 +206,32 @@ def test_share_in_happy(mock_user, mock_ut, mock_svc, client):
                    headers={"Authorization": "Bearer fake"})
     assert r.status_code == 200
     assert len(r.json()["shared"]) == 1
+
+
+@patch("apps.agentfs_app.agentfs_service")
+@patch("apps.agentfs_app._user_token_for")
+@patch("apps.agentfs_app.get_current_user_id")
+def test_files_meta_happy(mock_user, mock_ut, mock_svc, client):
+    """GET /agentfs/files/meta returns 200 with meta list."""
+    mock_user.return_value = ("u1", "tenant1")
+    mock_ut.return_value = "ut"
+    mock_svc.get_file_meta.return_value = [
+        {"path": "/workspaces/u1/ws1/f.txt", "size": 42}
+    ]
+    r = client.get("/agentfs/files/meta?path=/workspaces/u1/ws1/f.txt",
+                   headers={"Authorization": "Bearer fake"})
+    assert r.status_code == 200
+    assert r.json()["meta"][0]["size"] == 42
+
+
+@patch("apps.agentfs_app.agentfs_service")
+@patch("apps.agentfs_app._user_token_for")
+@patch("apps.agentfs_app.get_current_user_id")
+def test_files_meta_sidecar_down_returns_503(mock_user, mock_ut, mock_svc, client):
+    """AgentFSUnavailableError from get_file_meta maps to HTTP 503."""
+    mock_user.return_value = ("u1", "tenant1")
+    mock_ut.return_value = "ut"
+    mock_svc.get_file_meta.side_effect = AgentFSUnavailableError("down")
+    r = client.get("/agentfs/files/meta?path=/workspaces/u1/ws1/f.txt",
+                   headers={"Authorization": "Bearer fake"})
+    assert r.status_code == 503

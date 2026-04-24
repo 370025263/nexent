@@ -90,7 +90,7 @@ class AgentFSListTool(Tool):
         if not path.startswith("/workspaces/"):
             return (
                 f"Refusing to list {path!r}: AgentFS list is scoped to "
-                "/workspaces/<user_id>/<agent_id>/<name>/... paths only."
+                "/workspaces/<user_id>/<workspace_name>/... paths only."
             )
         headers = {
             "X-Tenant": self.agentfs_tenant,

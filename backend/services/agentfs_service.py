@@ -62,18 +62,15 @@ def _user_token(tenant: str, user_id: str) -> str:
     return tok
 
 
-def derive_tokens(*, tenant: str, user_id: str, agent_id: str,
-                  workspace_id: Optional[str], paths: list[dict],
+def derive_tokens(*, tenant: str, user_id: str,
+                  paths: list[dict],
                   expires_in: Optional[int]) -> tuple[str, str]:
     """Return (user_token, agent_token). Raises on sidecar down / forbidden."""
     ut = _user_token(tenant, user_id)
     try:
         with _client() as c:
             r = c.post("/token/spawn", headers=_headers(tenant, token=ut),
-                       json={"agent_id": agent_id,
-                             "workspace_id": workspace_id,
-                             "paths": paths,
-                             "expires_in": expires_in})
+                       json={"paths": paths, "expires_in": expires_in})
     except httpx.HTTPError as e:
         raise AgentFSUnavailableError(str(e)) from e
     if r.status_code == 403:
@@ -94,13 +91,13 @@ def list_workspaces(*, tenant: str, user_token: str) -> list[dict]:
     return r.json()["workspaces"]
 
 
-def create_workspace(*, tenant: str, user_token: str, agent_id: str,
+def create_workspace(*, tenant: str, user_token: str,
                      name: str) -> dict:
     try:
         with _client() as c:
             r = c.post("/workspaces",
                        headers=_headers(tenant, token=user_token),
-                       json={"agent_id": agent_id, "name": name})
+                       json={"name": name})
     except httpx.HTTPError as e:
         raise AgentFSUnavailableError(str(e)) from e
     if r.status_code == 409:
@@ -111,11 +108,11 @@ def create_workspace(*, tenant: str, user_token: str, agent_id: str,
 
 
 def delete_workspace(*, tenant: str, user_token: str,
-                     user_id: str, agent_id: str, name: str) -> None:
+                     user_id: str, name: str) -> None:
     try:
         with _client() as c:
             r = c.request("DELETE",
-                          f"/workspaces/{user_id}/{agent_id}/{name}",
+                          f"/workspaces/{user_id}/{name}",
                           headers=_headers(tenant, token=user_token))
     except httpx.HTTPError as e:
         raise AgentFSUnavailableError(str(e)) from e
@@ -240,3 +237,20 @@ def list_kbs(*, tenant: str, user_token: str) -> list[dict]:
     if r.status_code != 200:
         raise AgentFSUnavailableError(f"/kb {r.status_code}")
     return r.json()["kbs"]
+
+
+def get_file_meta(*, tenant: str, user_token: str, paths: list[str]) -> list[dict]:
+    """Fetch meta for the given paths. Returns a list of dicts; entries
+    without meta in the registry come back with only `path` set."""
+    if not paths:
+        return []
+    try:
+        with _client() as c:
+            params = [("path", p) for p in paths]
+            r = c.get("/files/meta", params=params,
+                      headers=_headers(tenant, token=user_token))
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code != 200:
+        raise AgentFSUnavailableError(f"/files/meta {r.status_code}")
+    return r.json()["meta"]

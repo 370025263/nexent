@@ -843,8 +843,8 @@ class WorkspacePathEntry(BaseModel):
     """A single path entry in an agent workspace configuration.
 
     Attributes:
-        path: Workspace path template; supports {user_id}, {agent_id},
-              {active_ws} placeholders that are interpolated at runtime.
+        path: Workspace path template; supports {user_id} and {active_ws}
+              placeholders that are interpolated at runtime.
         mode: Access mode - "read" or "write".
     """
     path: str

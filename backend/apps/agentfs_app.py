@@ -40,7 +40,6 @@ def require_user(authorization: Optional[str] = Header(None)) -> tuple:
 
 
 class CreateWorkspaceReq(BaseModel):
-    agent_id: str
     name: str
 
 
@@ -87,7 +86,6 @@ def create_workspace(req: CreateWorkspaceReq,
     ut = _user_token_for(tenant_id, user_id)
     try:
         w = agentfs_service.create_workspace(tenant=tenant_id, user_token=ut,
-                                             agent_id=req.agent_id,
                                              name=req.name)
     except ValueError:
         raise HTTPException(HTTPStatus.CONFLICT, "workspace exists")
@@ -96,9 +94,8 @@ def create_workspace(req: CreateWorkspaceReq,
     return JSONResponse(status_code=HTTPStatus.CREATED, content=w)
 
 
-@router.delete("/workspaces/{user_id}/{agent_id}/{name}")
+@router.delete("/workspaces/{user_id}/{name}")
 def delete_workspace(user_id: str = PathParam(...),
-                     agent_id: str = PathParam(...),
                      name: str = PathParam(...),
                      user_tenant: tuple = Depends(require_user)):
     caller, tenant_id = user_tenant
@@ -108,7 +105,7 @@ def delete_workspace(user_id: str = PathParam(...),
     try:
         agentfs_service.delete_workspace(
             tenant=tenant_id, user_token=ut,
-            user_id=user_id, agent_id=agent_id, name=name)
+            user_id=user_id, name=name)
     except FileNotFoundError:
         raise HTTPException(HTTPStatus.NOT_FOUND, "workspace not found")
     except AgentFSForbiddenError:
@@ -257,6 +254,20 @@ def files_share_in(user_tenant: tuple = Depends(require_user)):
     except AgentFSUnavailableError as e:
         raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
     return JSONResponse(status_code=HTTPStatus.OK, content={"shared": shared})
+
+
+@router.get("/files/meta")
+def files_meta(path: str = Query(..., description="One or more file paths"),
+               user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
+    ut = _user_token_for(tenant_id, user_id)
+    paths = [path] if isinstance(path, str) else list(path)
+    try:
+        meta = agentfs_service.get_file_meta(
+            tenant=tenant_id, user_token=ut, paths=paths)
+    except AgentFSUnavailableError as e:
+        raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+    return JSONResponse(status_code=HTTPStatus.OK, content={"meta": meta})
 
 
 # ---------- kb ----------

@@ -108,7 +108,7 @@ class AgentFSReadFileTool(Tool):
         if not path.startswith("/workspaces/"):
             return (
                 f"Refusing to read {path!r}: AgentFS read is scoped to "
-                "/workspaces/<user_id>/<agent_id>/<name>/... paths only."
+                "/workspaces/<user_id>/<workspace_name>/... paths only."
             )
         headers = {
             "X-Tenant": self.agentfs_tenant,

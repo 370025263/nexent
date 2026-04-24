@@ -171,8 +171,6 @@ def _build_agent_env(*, user_id: str, agent_id: str,
     ut, at = agentfs_service.derive_tokens(
         tenant=tenant,
         user_id=user_id,
-        agent_id=str(agent_id),
-        workspace_id=workspace_id,
         paths=paths,
         expires_in=3600,
     )
