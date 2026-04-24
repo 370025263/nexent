@@ -21,6 +21,7 @@ from .run_skill_script_tool import run_skill_script
 from .read_skill_md_tool import read_skill_md
 from .read_skill_config_tool import read_skill_config
 from .agentfs_read_file_tool import AgentFSReadFileTool
+from .agentfs_write_file_tool import AgentFSWriteFileTool
 from .agentfs_list_tool import AgentFSListTool
 from .agentfs_search_kb_tool import AgentFSSearchKbTool
 
@@ -48,6 +49,7 @@ __all__ = [
     "read_skill_md",
     "read_skill_config",
     "AgentFSReadFileTool",
+    "AgentFSWriteFileTool",
     "AgentFSListTool",
     "AgentFSSearchKbTool",
 ]

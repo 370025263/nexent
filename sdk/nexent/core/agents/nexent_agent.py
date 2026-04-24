@@ -16,6 +16,7 @@ from .core_agent import CoreAgent, convert_code_format
 
 _AGENTFS_TOOL_CLASSES = {
     "AgentFSReadFileTool",
+    "AgentFSWriteFileTool",
     "AgentFSListTool",
     "AgentFSSearchKbTool",
 }
