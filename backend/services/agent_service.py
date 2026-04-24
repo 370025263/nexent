@@ -112,49 +112,25 @@ def _build_agent_env(*, user_id: str, agent_id: str,
                      tenant: str) -> dict:
     """Build AgentFS environment variables to inject into the agent runtime.
 
-    If the agent config has a workspace section with required=True, derive a
-    short-lived agent_token and return AGENTFS_URL/AGENTFS_TENANT/AGENTFS_TOKEN.
-    Legacy agents without workspace config return an empty dict.
-
-    Wired into the agent execution path via create_agent_run_info, which
-    stores the returned dict on AgentRunInfo.runtime_env. Tool implementations
-    that need AgentFS access should read the env dict from AgentRunInfo
-    (or, if running in the same process as the dispatcher, accept the env
-    via explicit argument rather than reading process-level os.environ to
-    stay safe under concurrent runs).
-
-    Args:
-        user_id: Authenticated user identifier.
-        agent_id: Agent identifier (will be stringified for the token call).
-        workspace_id: Active workspace ID, may be None.
-        agent_config: Agent configuration object (may have a .workspace attr).
-        tenant: Tenant identifier.
-
-    Returns:
-        Dict of env-var name -> value, or {} for legacy agents.
+    The token whitelist is now strictly the active workspace prefix plus
+    any explicit grants the user already holds. The previous '/workspaces'
+    umbrella entry is removed (see acl.py rejection rule).
     """
     env: dict = {}
     ws = getattr(agent_config, "workspace", None)
+    paths: list[dict] = []
     if ws is None or getattr(ws, "required", False) is False:
-        # No workspace block in agent config — but if the chat request already
-        # carries a workspace_id, the user clearly wants AgentFS access. Inject
-        # a sensible default whitelist so AgentFS-aware tools work without
-        # forcing every agent config to declare workspace metadata. This is
-        # the Phase 1 ergonomic; Phase 2 is exposing workspace.paths in the
-        # agent editor UI for fine-grained whitelists.
+        # Phase 1 ergonomic: chat request carries workspace_id, default to
+        # write on that specific workspace path. No umbrella.
         if not workspace_id:
             return env
-        # Default whitelist scoped to the caller's user dir — covers any
-        # agent_id slot under it (the DB agent_id is an int while the
-        # workspace path uses the agent's variable_name string; broadening
-        # to the user level avoids that mismatch in Phase 1).
-        paths = [
-            {"path": f"/workspaces/{user_id}", "mode": "write"},
-            {"path": "/knowledge", "mode": "read"},
-            {"path": "/skill", "mode": "read"},
-        ]
+        paths.append({
+            "path": f"/workspaces/{user_id}/{workspace_id}",
+            "mode": "write",
+        })
+        paths.append({"path": "/knowledge", "mode": "read"})
+        paths.append({"path": "/skill", "mode": "read"})
     else:
-        paths = []
         for p in ws.paths:
             if hasattr(p, "model_dump"):
                 d = p.model_dump()
@@ -167,6 +143,16 @@ def _build_agent_env(*, user_id: str, agent_id: str,
                 agent_id=str(agent_id), active_ws=workspace_id,
             )
             paths.append(d)
+
+    # Expand explicit grants into per-file whitelist entries so the agent
+    # can read/write specifically-shared files in other users' workspaces.
+    try:
+        shared = agentfs_service.share_in(tenant=tenant,
+                                          user_id=user_id)
+    except Exception:
+        shared = []
+    for s in shared:
+        paths.append({"path": s["path"], "mode": s["mode"]})
 
     ut, at = agentfs_service.derive_tokens(
         tenant=tenant,

@@ -190,15 +190,18 @@ def share_ls(*, tenant: str, user_token: str, path: str) -> list[dict]:
     return r.json()["grants"]
 
 
-def share_in(*, tenant: str, user_token: str) -> list[dict]:
+def share_in(*, tenant: str, user_id: str) -> list[dict]:
+    """Return the list of grants where user_id is the grantee. Used by
+    _build_agent_env to expand grants into the agent_token whitelist."""
+    ut = _user_token(tenant, user_id)
     try:
         with _client() as c:
-            r = c.get("/share_in", headers=_headers(tenant, token=user_token))
+            r = c.get("/share_in", headers=_headers(tenant, token=ut + ":"))
     except httpx.HTTPError as e:
         raise AgentFSUnavailableError(str(e)) from e
     if r.status_code != 200:
         raise AgentFSUnavailableError(f"/share_in {r.status_code}")
-    return r.json()["shared"]
+    return r.json().get("shared", [])
 
 
 def kb_search(*, tenant: str, user_token: str, kb_names: list[str],

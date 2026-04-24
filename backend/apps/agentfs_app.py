@@ -248,9 +248,8 @@ def files_share_ls(path: str = Query(...),
 @router.get("/files/share_in")
 def files_share_in(user_tenant: tuple = Depends(require_user)):
     user_id, tenant_id = user_tenant
-    ut = _user_token_for(tenant_id, user_id)
     try:
-        shared = agentfs_service.share_in(tenant=tenant_id, user_token=ut)
+        shared = agentfs_service.share_in(tenant=tenant_id, user_id=user_id)
     except AgentFSUnavailableError as e:
         raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
     return JSONResponse(status_code=HTTPStatus.OK, content={"shared": shared})

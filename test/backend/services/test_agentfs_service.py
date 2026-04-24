@@ -239,3 +239,33 @@ def test_get_file_meta_unavailable_raises(mock_client_cls):
             tenant="t1", user_token="ut",
             paths=["/workspaces/u1/ws1/f.txt"],
         )
+
+
+def test_build_agent_env_expands_grants_into_paths(monkeypatch):
+    from services import agent_service
+
+    monkeypatch.setattr(agent_service.agentfs_service, "_user_token",
+                        lambda t, u: "fake-user-tok")
+    monkeypatch.setattr(agent_service.agentfs_service, "share_in",
+                        lambda **kw: [{"path": "/workspaces/alice/demo/note.md",
+                                       "mode": "read"}])
+    captured = {}
+
+    def fake_derive(*, tenant, user_id, paths, expires_in):
+        captured["paths"] = paths
+        return ("u", "a")
+
+    monkeypatch.setattr(agent_service.agentfs_service, "derive_tokens", fake_derive)
+
+    class _AgentCfg:
+        workspace = None
+
+    env = agent_service._build_agent_env(
+        user_id="bob", agent_id="x",
+        workspace_id="my_ws", agent_config=_AgentCfg(), tenant="t")
+    assert env["AGENTFS_URL"]
+    paths_set = {p["path"] for p in captured["paths"]}
+    assert "/workspaces/bob/my_ws" in paths_set
+    assert "/workspaces/alice/demo/note.md" in paths_set
+    # Critical: no umbrella anymore
+    assert "/workspaces" not in paths_set
