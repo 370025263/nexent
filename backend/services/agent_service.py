@@ -130,6 +130,19 @@ def _build_agent_env(*, user_id: str, agent_id: str,
         })
         paths.append({"path": "/knowledge", "mode": "read"})
         paths.append({"path": "/skill", "mode": "read"})
+        # Add read access to all other workspaces owned by this user (Plan A).
+        try:
+            all_ws = agentfs_service.list_workspaces_for_user(
+                tenant=tenant, user_id=user_id)
+            for entry in all_ws:
+                ws_name = entry.get("name", "")
+                if ws_name and ws_name != workspace_id:
+                    paths.append({
+                        "path": f"/workspaces/{user_id}/{ws_name}",
+                        "mode": "read",
+                    })
+        except Exception:
+            pass  # Non-critical; agent still gets active workspace access
     else:
         for p in ws.paths:
             if hasattr(p, "model_dump"):

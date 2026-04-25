@@ -13,6 +13,7 @@ import {
   Space,
   Spin,
   Tag,
+  Tooltip,
   Typography,
   Upload,
 } from "antd";
@@ -40,6 +41,8 @@ import {
   Workspace,
   Grant,
 } from "@/services/agentfsService";
+import { listUsers, User } from "@/services/userService";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import log from "@/lib/logger";
 
 const { Title, Text } = Typography;
@@ -56,6 +59,7 @@ const { Title, Text } = Typography;
  */
 export default function WorkspacesPage() {
   const { message, modal } = App.useApp();
+  const { user: currentUser } = useAuthorizationContext();
 
   // ── workspace state ──────────────────────────────────────────────────────
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -72,10 +76,14 @@ export default function WorkspacesPage() {
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
 
+  // ── user map: uuid -> display label (email or username) ─────────────────
+  const [userMap, setUserMap] = useState<Map<string, string>>(new Map());
+  const [userOptions, setUserOptions] = useState<{ value: string; label: string }[]>([]);
+
   // ── share modal ──────────────────────────────────────────────────────────
   const [shareFile, setShareFile] = useState<FileEntry | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
-  const [grantee, setGrantee] = useState("");
+  const [grantee, setGrantee] = useState<string | undefined>(undefined);
   const [grantMode, setGrantMode] = useState<"read" | "write">("read");
   const [grants, setGrants] = useState<Grant[]>([]);
   const [grantsLoading, setGrantsLoading] = useState(false);
@@ -105,6 +113,25 @@ export default function WorkspacesPage() {
   useEffect(() => {
     loadWorkspaces();
   }, [loadWorkspaces]);
+
+  // Load tenant user list once for grantee display
+  useEffect(() => {
+    const tenantId = currentUser?.tenantId ?? null;
+    if (!tenantId) return;
+    listUsers(tenantId).then(({ users }) => {
+      const map = new Map<string, string>();
+      const opts: { value: string; label: string }[] = [];
+      users.forEach((u: User) => {
+        const display = u.username || u.email || u.id;
+        map.set(u.id, display);
+        opts.push({ value: u.id, label: `${display} (${u.id.slice(0, 8)}…)` });
+      });
+      setUserMap(map);
+      setUserOptions(opts);
+    }).catch((err) => {
+      log.error("WorkspacesPage: listUsers failed", err);
+    });
+  }, [currentUser?.tenantId]);
 
   // ── load files for selected workspace ────────────────────────────────────
   const loadFiles = useCallback(
@@ -223,7 +250,7 @@ export default function WorkspacesPage() {
   const handleOpenShare = async (entry: FileEntry) => {
     const path = `${currentPath}/${entry.name}`;
     setShareFile(entry);
-    setGrantee("");
+    setGrantee(undefined);
     setGrantMode("read");
     setShareOpen(true);
     setGrantsLoading(true);
@@ -239,16 +266,16 @@ export default function WorkspacesPage() {
   };
 
   const handleGrant = async () => {
-    if (!shareFile || !grantee.trim()) {
-      message.warning("Grantee user ID is required");
+    if (!shareFile || !grantee) {
+      message.warning("Please select a user to share with");
       return;
     }
     const path = `${currentPath}/${shareFile.name}`;
     setGranting(true);
     try {
-      const g = await grantFile(path, grantee.trim(), grantMode);
+      const g = await grantFile(path, grantee, grantMode);
       setGrants((prev) => [...prev.filter((x) => x.grantee_user_id !== g.grantee_user_id), g]);
-      setGrantee("");
+      setGrantee(undefined);
       message.success("Grant saved");
     } catch (err) {
       log.error("WorkspacesPage: grantFile failed", err);
@@ -488,11 +515,18 @@ export default function WorkspacesPage() {
       >
         <Space direction="vertical" className="w-full" size="middle">
           <div className="flex gap-2">
-            <Input
-              placeholder="Grantee user ID"
+            <Select
+              showSearch
+              allowClear
+              placeholder="Select user to share with"
               value={grantee}
-              onChange={(e) => setGrantee(e.target.value)}
+              onChange={(val) => setGrantee(val)}
+              options={userOptions}
+              filterOption={(input, option) =>
+                (option?.label as string)?.toLowerCase().includes(input.toLowerCase())
+              }
               className="flex-1"
+              style={{ minWidth: 0 }}
             />
             <Select
               value={grantMode}
@@ -525,28 +559,37 @@ export default function WorkspacesPage() {
             <List
               dataSource={grants}
               size="small"
-              renderItem={(g) => (
-                <List.Item
-                  actions={[
-                    <Button
-                      key="revoke"
-                      type="text"
-                      danger
-                      size="small"
-                      onClick={() => handleRevoke(g)}
-                    >
-                      Revoke
-                    </Button>,
-                  ]}
-                >
-                  <Space>
-                    <Tag color={g.mode === "write" ? "orange" : "green"}>
-                      {g.mode}
-                    </Tag>
-                    <Text>{g.grantee_user_id}</Text>
-                  </Space>
-                </List.Item>
-              )}
+              renderItem={(g) => {
+                const displayName = userMap.get(g.grantee_user_id);
+                return (
+                  <List.Item
+                    actions={[
+                      <Button
+                        key="revoke"
+                        type="text"
+                        danger
+                        size="small"
+                        onClick={() => handleRevoke(g)}
+                      >
+                        Revoke
+                      </Button>,
+                    ]}
+                  >
+                    <Space>
+                      <Tag color={g.mode === "write" ? "orange" : "green"}>
+                        {g.mode}
+                      </Tag>
+                      <Tooltip title={g.grantee_user_id}>
+                        <Text>
+                          {displayName
+                            ? `${displayName} (${g.grantee_user_id.slice(0, 8)}…)`
+                            : g.grantee_user_id}
+                        </Text>
+                      </Tooltip>
+                    </Space>
+                  </List.Item>
+                );
+              }}
             />
           )}
         </Space>

@@ -27,14 +27,29 @@ class AgentFSListTool(Tool):
     name = "agentfs_list"
     description = (
         "List the entries of a directory in AgentFS. Returns one entry per "
-        "line with name, type (file/dir), size, and sharing info. Use the "
-        "workspace path prefix from the system prompt's runtime context as "
-        "the starting point."
+        "line with name, type (file/dir), size, and sharing info. "
+        "The AgentFS root '/' contains these functional top-level directories: "
+        "workspace/ (personal scratch space), knowledge/ (shared knowledge base), "
+        "skill/ (reusable skills), memory/ (agent memory), "
+        "workspaces/ (multi-workspace storage, partitioned by user_id). "
+        "Listing '/' or any of these top-level dirs is allowed and useful for "
+        "discovery. "
+        "IMPORTANT: The one forbidden call is listing '/workspaces/' or "
+        "'/workspaces' alone — always include the user_id segment when "
+        "entering the workspaces subtree, e.g. "
+        "'/workspaces/<user_id>/<workspace_name>'."
     )
 
     description_zh = (
         "列出 AgentFS 目录内容，每行一条（名称、类型、大小、共享信息）。"
-        "起点用 system prompt 运行上下文里给的工作区路径前缀。"
+        "AgentFS 根目录 '/' 下有以下功能子目录："
+        "workspace/（个人临时工作区）、knowledge/（共享知识库）、"
+        "skill/（可复用技能）、memory/（agent 记忆）、"
+        "workspaces/（多工作区存储，按 user_id 分区）。"
+        "可以对 '/' 或上述任意顶层目录进行 list 以探索结构。"
+        "【唯一禁止的调用】：直接对 '/workspaces/' 或 '/workspaces' 裸路径调用——"
+        "进入 workspaces 子树时路径必须包含 user_id 段，"
+        "例如 '/workspaces/<user_id>/<workspace_name>'。"
     )
 
     inputs = {
