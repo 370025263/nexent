@@ -15,18 +15,26 @@ from consts.exceptions import UnsupportedBackendError
 logger = logging.getLogger(__name__)
 
 
-def get_kb_metadata(kb_name: str):
-    """Resolve KB metadata by name. Placeholder indirection so tests can mock.
+def get_kb_metadata(kb_name: str, tenant: str = "", user_token: str = ""):
+    """Resolve KB metadata by name via AgentFS.
 
-    In real usage, reads from database.knowledge_db. Tests mock this function
-    directly. The concrete database record is returned as a dict-like object;
-    the dispatcher accesses .backend_type via getattr with a default.
+    Falls back gracefully when called without tenant/user_token (e.g. from
+    tests that mock this function directly). Tests should patch this function
+    directly rather than the underlying agentfs_service call.
+
+    Returns a dict with at least a ``backend_type`` key derived from the
+    AgentFS ``backend`` field. Raises FileNotFoundError when not found.
     """
-    from database.knowledge_db import get_knowledge_record
-    rec = get_knowledge_record({"knowledge_name": kb_name})
-    if not rec:
-        raise FileNotFoundError(kb_name)
-    return rec
+    try:
+        info = agentfs_service.get_kb_info(
+            tenant=tenant, user_token=user_token, name=kb_name)
+        # Normalise: AgentFS uses "backend"; dispatcher logic reads "backend_type"
+        if "backend_type" not in info:
+            info = dict(info)
+            info["backend_type"] = info.get("backend", "agentfs-fs")
+        return info
+    except FileNotFoundError:
+        raise
 
 
 def search_knowledge(*, tenant: str, user_id: str, kb_name: str,
@@ -49,12 +57,18 @@ def search_knowledge(*, tenant: str, user_id: str, kb_name: str,
         NotImplementedError: For backends that are wired through the legacy
             call sites and not yet routed via this dispatcher.
     """
-    kb = get_kb_metadata(kb_name)
-    # KB metadata may be a dict (from database) or a mock object (in tests)
+    # Derive a user token for the metadata look-up so get_kb_metadata can
+    # reach AgentFS without needing the caller to pre-acquire one.
+    try:
+        user_token = agentfs_service.get_user_token(tenant, user_id)
+    except Exception:
+        user_token = ""
+    kb = get_kb_metadata(kb_name, tenant=tenant, user_token=user_token)
+    # KB metadata may be a dict (from AgentFS) or a mock object (in tests)
     if isinstance(kb, dict):
-        backend = kb.get("backend_type", "elasticsearch")
+        backend = kb.get("backend_type", "agentfs-fs")
     else:
-        backend = getattr(kb, "backend_type", "elasticsearch")
+        backend = getattr(kb, "backend_type", "agentfs-fs")
 
     if backend == "agentfs-fs":
         return agentfs_service.kb_search_as_user(

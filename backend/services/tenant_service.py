@@ -18,13 +18,12 @@ from database.user_tenant_db import get_users_by_tenant_id, soft_delete_users_by
 from services.user_service import delete_user_and_cleanup
 from database.group_db import add_group, query_groups_by_tenant, remove_group
 from database.model_management_db import get_model_records, delete_model_record
-from database.knowledge_db import get_knowledge_info_by_tenant_id, delete_knowledge_record
 from database.agent_db import query_all_agent_info_by_tenant_id, delete_agent_by_id, delete_agent_relationship
 from database.remote_mcp_db import get_mcp_records_by_tenant, delete_mcp_record_by_name_and_url
 from database.invitation_db import query_invitations_by_tenant, remove_invitation
 from database.tool_db import delete_tools_by_agent_id
 from consts.const import TENANT_NAME, TENANT_ID, DEFAULT_GROUP_ID
-from consts.exceptions import NotFoundException, ValidationError, UserRegistrationException
+from consts.exceptions import NotFoundException, ValidationError, UserRegistrationException, AgentFSUnavailableError, AgentFSForbiddenError
 
 logger = logging.getLogger(__name__)
 
@@ -371,17 +370,37 @@ async def delete_tenant(tenant_id: str, deleted_by: Optional[str] = None) -> boo
             except Exception as e:
                 logger.warning(f"Failed to delete model {model.get('model_id')}: {str(e)}")
 
-        # 4. Delete all knowledge bases in the tenant
+        # 4. Delete all knowledge bases in the tenant via AgentFS
         logger.info(f"Deleting knowledge bases for tenant {tenant_id}")
-        knowledge_list = get_knowledge_info_by_tenant_id(tenant_id)
-        for kb in knowledge_list:
-            try:
-                delete_knowledge_record({
-                    "knowledge_id": kb["knowledge_id"],
-                    "user_id": deleted_by or "system"
-                })
-            except Exception as e:
-                logger.warning(f"Failed to delete knowledge base {kb.get('knowledge_id')}: {str(e)}")
+        try:
+            from services import agentfs_service
+            bootstrap_token = agentfs_service.get_user_token(
+                tenant_id, "__tenant_admin__")
+            kb_list = agentfs_service.list_kbs(
+                tenant=tenant_id, user_token=bootstrap_token)
+            for kb in kb_list:
+                kb_name = kb.get("name")
+                if not kb_name:
+                    continue
+                try:
+                    agentfs_service.delete_kb(
+                        tenant=tenant_id,
+                        user_token=bootstrap_token,
+                        name=kb_name,
+                        force=True,
+                    )
+                except FileNotFoundError:
+                    # KB already gone — treat as success
+                    logger.debug(f"KB {kb_name!r} already absent for tenant {tenant_id}")
+                except AgentFSForbiddenError as e:
+                    # Log and continue — tenant delete is best-effort
+                    logger.warning(f"AgentFS denied delete of KB {kb_name!r}: {e}")
+                except Exception as e:
+                    logger.warning(f"Failed to delete KB {kb_name!r}: {e}")
+        except AgentFSUnavailableError as e:
+            logger.warning(f"AgentFS unavailable during KB cleanup for tenant {tenant_id}: {e}")
+        except Exception as e:
+            logger.warning(f"KB cleanup failed for tenant {tenant_id}: {e}")
 
         # 5. Delete all agents in the tenant (including related data)
         logger.info(f"Deleting agents for tenant {tenant_id}")
