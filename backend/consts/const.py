@@ -12,10 +12,9 @@ TEST_VOICE_PATH = os.path.join(os.path.dirname(
     os.path.dirname(__file__)), 'assets', 'test.wav')
 
 
-# Vector database providers
+# Vector database providers (mem0 subsystem only; KB management is in AgentFS)
 class VectorDatabaseType(str, Enum):
     ELASTICSEARCH = "elasticsearch"
-    DATAMATE = "datamate"
 
 
 # Elasticsearch Configuration
@@ -170,8 +169,6 @@ ENABLE_UPLOAD_IMAGE = os.getenv(
 CELERY_WORKER_PREFETCH_MULTIPLIER = int(
     os.getenv("CELERY_WORKER_PREFETCH_MULTIPLIER", "1"))
 CELERY_TASK_TIME_LIMIT = int(os.getenv("CELERY_TASK_TIME_LIMIT", "3600"))
-ELASTICSEARCH_REQUEST_TIMEOUT = int(
-    os.getenv("ELASTICSEARCH_REQUEST_TIMEOUT", "30"))
 
 
 # Worker Configuration
@@ -292,7 +289,6 @@ CUSTOM_ICON_URL = "CUSTOM_ICON_URL"
 TENANT_NAME = "TENANT_NAME"
 TENANT_ID = "TENANT_ID"
 DEFAULT_GROUP_ID = "DEFAULT_GROUP_ID"
-DATAMATE_URL = "DATAMATE_URL"
 
 # Task Status Constants
 TASK_STATUS = {
@@ -352,3 +348,5 @@ APP_VERSION = "v2.0.2"
 AGENTFS_URL = os.getenv("AGENTFS_URL", "http://nexent-agentfs:8080")
 AGENTFS_REQUEST_TIMEOUT = float(os.getenv("AGENTFS_REQUEST_TIMEOUT", "30"))
 AGENTFS_DEFAULT_TENANT = os.getenv("AGENTFS_DEFAULT_TENANT", "default")
+AGENTFS_API_KEY = os.getenv("AGENTFS_API_KEY", "")
+AGENTFS_ADMIN_TOKEN = os.getenv("AGENTFS_ADMIN_TOKEN", "")

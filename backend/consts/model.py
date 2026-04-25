@@ -119,7 +119,6 @@ class AppConfig(BaseModel):
     customIconUrl: Optional[str] = None
     avatarUri: Optional[str] = None
     modelEngineEnabled: bool = False
-    datamateUrl: Optional[str] = None
 
 
 class GlobalConfig(BaseModel):
