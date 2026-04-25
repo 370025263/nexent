@@ -3,6 +3,7 @@
 import i18n from "i18next";
 
 import { API_ENDPOINTS, ApiError } from "./api";
+import * as agentfsService from "./agentfsService";
 
 import { NAME_CHECK_STATUS } from "@/const/agentConfig";
 import { FILE_TYPES, EXTENSION_TO_TYPE_MAP } from "@/const/knowledgeBase";
@@ -21,24 +22,14 @@ const fetch: typeof fetchWithAuth = fetchWithAuth;
 
 // Knowledge base service class
 class KnowledgeBaseService {
-  // Check Elasticsearch health (force refresh, no caching for setup page)
+  // Check AgentFS connectivity (replaces the old Elasticsearch health check)
   async checkHealth(): Promise<boolean> {
+    // AgentFS is the only backend now; use listKbs as a connectivity probe.
     try {
-      // Force refresh in setup page, no caching
-      const response = await fetch(API_ENDPOINTS.knowledgeBase.health, {
-        headers: getAuthHeaders(),
-      });
-      const data = await response.json();
-
-      const isHealthy =
-        data.status === "healthy" && data.elasticsearch === "connected";
-
-      // No longer update cache, get latest status every time
-
-      return isHealthy;
-    } catch (error) {
-      log.error("Elasticsearch health check failed:", error);
-      // No longer cache error status
+      await agentfsService.listKbs();
+      return true;
+    } catch (e) {
+      log.error("AgentFS connectivity check failed:", e);
       return false;
     }
   }
@@ -422,216 +413,73 @@ class KnowledgeBaseService {
     }
   }
 
-  // Get knowledge bases with stats from all sources (very slow, don't use it)
+  // Get knowledge bases with stats from AgentFS (replaces the multi-source Elasticsearch + DataMate variant)
   async getKnowledgeBasesInfo(
-    skipHealthCheck = false,
-    includeDataMateSync = true,
-    tenantId: string | null = null,
-    datamateUrl: string | null = null
+    _skipHealthCheck = false,
+    _includeDataMateSync = false,
+    _tenantId?: string | null,
+    _datamateUrl?: string | null
   ): Promise<KnowledgeBasesWithDataMateStatus> {
     try {
-      const knowledgeBases: KnowledgeBase[] = [];
-      let dataMateSyncError: string | undefined;
-
-      // Get knowledge bases from Elasticsearch
-      try {
-        // First check Elasticsearch health (unless skipped)
-        if (!skipHealthCheck) {
-          const isElasticsearchHealthy = await this.checkHealth();
-          if (!isElasticsearchHealthy) {
-            log.warn("Elasticsearch service unavailable");
-          } else {
-            // Build URL with tenant_id parameter for filtering
-            const url = new URL(
-              `${API_ENDPOINTS.knowledgeBase.indices}?include_stats=true`,
-              window.location.origin
-            );
-            if (tenantId) {
-              url.searchParams.set("tenant_id", tenantId);
-            }
-            const response = await fetch(url.toString(), {
-              headers: getAuthHeaders(),
-            });
-            const data = await response.json();
-
-            log.log("Elasticsearch indices response:", data);
-
-            if (data.indices && data.indices_info) {
-              log.log(
-                "Processing indices_info:",
-                data.indices_info.length,
-                "items"
-              );
-              // Convert Elasticsearch indices to knowledge base format
-              const esKnowledgeBases = data.indices_info.map(
-                (indexInfo: any) => {
-                  const stats = indexInfo.stats?.base_info || {};
-                  // Backend returns:
-                  // - name: internal index_name
-                  // - display_name: user-facing knowledge_name (fallback to index_name)
-                  // - update_time: timestamp from database for sorting
-                  const kbId = indexInfo.name;
-                  const kbName = indexInfo.display_name || indexInfo.name;
-
-                  return {
-                    id: kbId,
-                    name: kbName,
-                    display_name: indexInfo.display_name || indexInfo.name,
-                    description: "Elasticsearch index",
-                    documentCount: stats.doc_count || 0,
-                    chunkCount: stats.chunk_count || 0,
-                    createdAt: stats.creation_date || null,
-                    // Use update_time from database for sorting, fallback to ES update_date
-                    updatedAt:
-                      indexInfo.update_time ||
-                      stats.update_date ||
-                      stats.creation_date ||
-                      null,
-                    embeddingModel: stats.embedding_model || "unknown",
-                    knowledge_sources:
-                      indexInfo.knowledge_sources || "elasticsearch",
-                    ingroup_permission: indexInfo.ingroup_permission || "",
-                    group_ids: indexInfo.group_ids || [],
-                    store_size: stats.store_size || "",
-                    process_source: stats.process_source || "",
-                    avatar: "",
-                    chunkNum: 0,
-                    language: "",
-                    nickname: "",
-                    parserId: "",
-                    permission: indexInfo.permission || "",
-                    tokenNum: 0,
-                    source: "nexent",
-                    tenant_id: indexInfo.tenant_id,
-                  };
-                }
-              );
-              log.log("Converted knowledge bases:", esKnowledgeBases);
-              knowledgeBases.push(...esKnowledgeBases);
-            } else {
-              log.log(
-                "Skipping indices processing:",
-                "indices exists:",
-                !!data.indices,
-                "indices_info exists:",
-                !!data.indices_info,
-                "indices length:",
-                data.indices?.length,
-                "indices_info length:",
-                data.indices_info?.length
-              );
-            }
-          }
-        }
-      } catch (error) {
-        log.error("Failed to get Elasticsearch indices:", error);
-      }
-
-      // Sync DataMate knowledge bases and get the synced data (only if enabled and URL is configured)
-      if (includeDataMateSync) {
-        if (!datamateUrl || datamateUrl.trim() === "") {
-          // Skip DataMate sync if URL is not configured
-          log.info(
-            "DataMate URL not configured, skipping DataMate knowledge base sync"
-          );
-        } else {
-          try {
-            const syncResult = await this.syncDataMateAndCreateRecords();
-            if (syncResult.indices_info) {
-              // Convert synced DataMate indices to knowledge base format
-              const datamateKnowledgeBases: KnowledgeBase[] =
-                syncResult.indices_info.map((indexInfo: any) => {
-                  const stats = indexInfo.stats?.base_info || {};
-                  const kbId = indexInfo.name;
-                  const kbName = indexInfo.display_name || indexInfo.name;
-
-                  return {
-                    id: kbId,
-                    name: kbName,
-                    display_name: indexInfo.display_name || indexInfo.name,
-                    description: "DataMate knowledge base",
-                    documentCount: stats.doc_count || 0,
-                    chunkCount: stats.chunk_count || 0,
-                    createdAt: stats.creation_date || null,
-                    updatedAt: stats.update_date || stats.creation_date || null,
-                    embeddingModel: stats.embedding_model || "unknown",
-                    knowledge_sources:
-                      indexInfo.knowledge_sources || "datamate",
-                    ingroup_permission: indexInfo.ingroup_permission || "",
-                    group_ids: indexInfo.group_ids || [],
-                    store_size: stats.store_size || "",
-                    process_source: stats.process_source || "",
-                    avatar: "",
-                    chunkNum: 0,
-                    language: "",
-                    nickname: "",
-                    parserId: "",
-                    permission: indexInfo.permission || "",
-                    tokenNum: 0,
-                    source: "datamate",
-                    tenant_id: indexInfo.tenant_id,
-                  };
-                });
-              knowledgeBases.push(...datamateKnowledgeBases);
-            }
-          } catch (error) {
-            // Store the error message for DataMate sync failure
-            const errorMessage =
-              error instanceof Error ? error.message : String(error);
-            dataMateSyncError = errorMessage;
-            log.error("Failed to sync DataMate knowledge bases:", error);
-          }
-        }
-      }
-
-      return {
-        knowledgeBases,
-        dataMateSyncError,
-      };
+      const kbs = await agentfsService.listKbs();
+      // Hydrate full info per KB in parallel; silently drop entries that fail.
+      const infos = await Promise.all(
+        kbs.map((k) => agentfsService.getKbInfo(k.name).catch(() => null))
+      );
+      const knowledgeBases: KnowledgeBase[] = infos
+        .filter((i): i is agentfsService.KbInfo => i !== null)
+        .map((i) => ({
+          id: i.name,
+          name: i.name,
+          description: i.description || null,
+          source: "nexent",
+          embeddingModel: "agentfs-fs",
+          documentCount: i.file_count,
+          chunkCount: i.status?.chunks_total ?? 0,
+          totalSize: i.total_size_bytes,
+          createdBy: i.created_by,
+          updateTime: i.updated_at,
+          tags: i.tags,
+          // Legacy fields required by the existing KnowledgeBase interface
+          createdAt: i.created_at,
+          updatedAt: i.updated_at,
+          avatar: "",
+          chunkNum: i.status?.chunks_total ?? 0,
+          language: "",
+          nickname: "",
+          parserId: "",
+          permission: "",
+          tokenNum: 0,
+          ingroup_permission: "",
+          group_ids: [],
+          knowledge_sources: "nexent",
+        }));
+      log.log("AgentFS knowledge bases loaded:", knowledgeBases.length);
+      return { knowledgeBases };
     } catch (error) {
       log.error("Failed to get knowledge base list:", error);
       throw error;
     }
   }
 
-  async getKnowledgeBases(skipHealthCheck = false): Promise<string[]> {
+  async getKnowledgeBases(_skipHealthCheck = false): Promise<string[]> {
+    // Delegated to AgentFS; health check is implicit (listKbs throws on failure).
     try {
-      // First check Elasticsearch health (unless skipped)
-      if (!skipHealthCheck) {
-        const isElasticsearchHealthy = await this.checkHealth();
-        if (!isElasticsearchHealthy) {
-          log.warn("Elasticsearch service unavailable");
-          return [];
-        }
-      }
-
-      let knowledgeBases = [];
-
-      try {
-        const response = await fetch(`${API_ENDPOINTS.knowledgeBase.indices}`, {
-          headers: getAuthHeaders(),
-        });
-        const data = await response.json();
-        knowledgeBases = data.indices;
-      } catch (error) {
-        log.error("Failed to get knowledge base list:", error);
-      }
-
-      return knowledgeBases;
+      const kbs = await agentfsService.listKbs();
+      return kbs.map((k) => k.name);
     } catch (error) {
       log.error("Failed to get knowledge base list:", error);
       throw error;
     }
   }
 
-  // Check whether the knowledge base name already exists in Elasticsearch
+  // Check whether the knowledge base name already exists in AgentFS
   async checkKnowledgeBaseNameExists(name: string): Promise<boolean> {
     try {
-      const knowledgeBases = await this.getKnowledgeBases(true);
-      return knowledgeBases.includes(name);
-    } catch (error) {
-      log.error("Failed to check knowledge base name existence:", error);
-      throw error;
+      await agentfsService.getKbInfo(name);
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -660,64 +508,27 @@ class KnowledgeBaseService {
     }
   }
 
-  // Create a new knowledge base
+  // Create a new knowledge base via AgentFS
   async createKnowledgeBase(
     params: KnowledgeBaseCreateParams
   ): Promise<KnowledgeBase> {
     try {
-      // First check Elasticsearch health status to avoid subsequent operation failures
-      const isHealthy = await this.checkHealth();
-      if (!isHealthy) {
-        throw new Error(
-          "Elasticsearch service unavailable, cannot create knowledge base"
-        );
-      }
-
-      // Build request body with optional group permission and user groups
-      const requestBody: {
-        name: string;
-        description: string;
-        embedding_model_name?: string;
-        ingroup_permission?: string;
-        group_ids?: number[];
-      } = {
+      const created = await agentfsService.createKb({
         name: params.name,
-        description: params.description || "",
-        embedding_model_name: params.embeddingModel || "",
-      };
-
-      // Include group permission and user groups if provided
-      if (params.ingroup_permission) {
-        requestBody.ingroup_permission = params.ingroup_permission;
-      }
-      if (params.group_ids && params.group_ids.length > 0) {
-        requestBody.group_ids = params.group_ids;
-      }
-
-      const response = await fetch(
-        API_ENDPOINTS.knowledgeBase.indexDetail(params.name),
-        {
-          method: "POST",
-          headers: getAuthHeaders(), // Add user authentication information to obtain the user id
-          body: JSON.stringify(requestBody),
-        }
-      );
-
-      const result = await response.json();
-      // Modify judgment logic, backend returns status field instead of success field
-      if (result.status !== "success") {
-        throw new Error(result.message || "Failed to create knowledge base");
-      }
-
-      // Create a full KnowledgeBase object with default values
+        description: params.description ?? "",
+        // embeddingModel is decided by AgentFS config — not sent
+        tags: [],
+      });
       return {
-        id: result.id || params.name, // Use returned ID or name as ID
-        name: params.name,
-        description: params.description || null,
+        id: created.name,
+        name: created.name,
+        description: created.description || null,
+        source: "nexent",
+        embeddingModel: "agentfs-fs",
         documentCount: 0,
         chunkCount: 0,
-        createdAt: new Date().toISOString(),
-        embeddingModel: params.embeddingModel || "",
+        createdAt: created.created_at,
+        updatedAt: created.updated_at,
         avatar: "",
         chunkNum: 0,
         language: "",
@@ -725,7 +536,9 @@ class KnowledgeBaseService {
         parserId: "",
         permission: "",
         tokenNum: 0,
-        source: params.source || "elasticsearch",
+        ingroup_permission: "",
+        group_ids: [],
+        knowledge_sources: "nexent",
       };
     } catch (error) {
       log.error("Failed to create knowledge base:", error);
@@ -733,79 +546,38 @@ class KnowledgeBaseService {
     }
   }
 
-  // Delete a knowledge base
+  // Delete a knowledge base via AgentFS
   async deleteKnowledgeBase(id: string): Promise<void> {
     try {
-      // Use REST-style DELETE request to delete index
-      const response = await fetch(
-        API_ENDPOINTS.knowledgeBase.indexDetail(id),
-        {
-          method: "DELETE",
-          headers: getAuthHeaders(),
-        }
-      );
-
-      const result = await response.json();
-      if (result.status !== "success") {
-        throw new Error(result.message || "Failed to delete knowledge base");
-      }
+      await agentfsService.deleteKb(id, true);
     } catch (error) {
       log.error("Failed to delete knowledge base:", error);
       throw error;
     }
   }
 
-  // Get all files from a knowledge base, regardless of the existence of index
+  // Get all files from a knowledge base via AgentFS
   async getAllFiles(kbId: string, kbSource?: string): Promise<Document[]> {
+    // DataMate source is out-of-scope for MVP; fall through to AgentFS.
     try {
-      let response: Response;
-      let result: any;
-
-      // Determine which API to call based on knowledge base source
-      if (kbSource === "datamate") {
-        // Call DataMate files API
-        response = await fetch(API_ENDPOINTS.datamate.files(kbId), {
-          headers: getAuthHeaders(),
-        });
-        result = await response.json();
-      } else {
-        // Call Elasticsearch files API (default behavior)
-        response = await fetch(API_ENDPOINTS.knowledgeBase.listFiles(kbId), {
-          headers: getAuthHeaders(),
-        });
-        result = await response.json();
-      }
-
-      if (result.status !== "success") {
-        throw new Error("Failed to get file list");
-      }
-
-      if (!result.files || !Array.isArray(result.files)) {
-        return [];
-      }
-
-      return result.files.map((file: any) => ({
-        id: file.path_or_url,
-        kb_id: kbId,
-        name: file.file,
-        type: this.getFileTypeFromName(file.file || file.path_or_url),
-        size: file.file_size,
-        create_time: file.create_time,
-        chunk_num: file.chunk_count ?? 0,
-        token_num: 0,
-        status: file.status || "UNKNOWN",
-        latest_task_id: file.latest_task_id || "",
-        error_reason: file.error_reason,
-        // Optional ingestion progress metrics (only present for in-progress files)
-        processed_chunk_num:
-          typeof file.processed_chunk_num === "number"
-            ? file.processed_chunk_num
-            : null,
-        total_chunk_num:
-          typeof file.total_chunk_num === "number"
-            ? file.total_chunk_num
-            : null,
-      }));
+      const entries = await agentfsService.listFiles(`/knowledge/${kbId}`);
+      return entries
+        .filter((e) => !e.is_dir && !e.name.startsWith(".agent_file_meta"))
+        .map((e) => ({
+          id: e.path || `/knowledge/${kbId}/${e.name}`,
+          kb_id: kbId,
+          name: e.name,
+          type: this.getFileTypeFromName(e.name),
+          size: e.size,
+          create_time: new Date(e.mtime * 1000).toISOString(),
+          chunk_num: 0,
+          token_num: 0,
+          status: "done",
+          latest_task_id: "",
+          error_reason: undefined,
+          processed_chunk_num: null,
+          total_chunk_num: null,
+        }));
     } catch (error) {
       log.error("Failed to get all files:", error);
       throw error;
@@ -823,95 +595,29 @@ class KnowledgeBaseService {
     );
   }
 
-  // Upload documents to a knowledge base
+  // Upload documents to a knowledge base via AgentFS
   async uploadDocuments(
     kbId: string,
     files: File[],
-    chunkingStrategy?: string
+    _chunkingStrategy?: string  // ignored — AgentFS decides chunking via config
   ): Promise<void> {
     try {
-      // Create FormData object
-      const formData = new FormData();
-      formData.append("index_name", kbId);
-      for (let i = 0; i < files.length; i++) {
-        formData.append("file", files[i]);
-      }
-      // Default destination is now Minio
-      formData.append("destination", "minio");
-      formData.append("folder", "knowledge_base");
-
-      // If chunking strategy is provided, add it to the request
-      if (chunkingStrategy) {
-        formData.append("chunking_strategy", chunkingStrategy);
-      }
-
-      // 1. Upload files
-      const uploadResponse = await fetch(API_ENDPOINTS.knowledgeBase.upload, {
-        method: "POST",
-        headers: {
-          "User-Agent": "AgentFrontEnd/1.0",
-        },
-        body: formData,
-      });
-
-      const uploadResult = await uploadResponse.json();
-
-      if (!uploadResponse.ok) {
-        if (uploadResponse.status === 400) {
-          throw new Error(
-            uploadResult.error || "File upload validation failed"
-          );
-        }
-        throw new Error("File upload failed");
-      }
-
-      if (
-        !uploadResult.uploaded_file_paths ||
-        uploadResult.uploaded_file_paths.length === 0
-      ) {
-        throw new Error("No files were uploaded successfully.");
-      }
-
-      // 2. Trigger data processing
-      // Combine uploaded file paths and filenames into the required format
-      const filesToProcess = uploadResult.uploaded_file_paths.map(
-        (filePath: string, index: number) => ({
-          path_or_url: filePath,
-          filename: uploadResult.uploaded_filenames[index],
+      let failed = 0;
+      await Promise.all(
+        files.map(async (f) => {
+          try {
+            await agentfsService.uploadKbFile(kbId, f);
+          } catch (e) {
+            log.error("uploadDocuments: file upload failed", f.name, e);
+            failed++;
+          }
         })
       );
-
-      const processResponse = await fetch(API_ENDPOINTS.knowledgeBase.process, {
-        method: "POST",
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          index_name: kbId,
-          files: filesToProcess,
-          chunking_strategy: chunkingStrategy,
-          destination: "minio",
-        }),
-      });
-
-      if (!processResponse.ok) {
-        const processResult = await processResponse.json();
-        // Handle 500 error (data processing service failure)
-        if (processResponse.status === 500) {
-          const errorMessage = `Data processing service failed: ${
-            processResult.error
-          }. Files: ${processResult.files.join(", ")}`;
-          throw new Error(errorMessage);
-        }
-        throw new Error(processResult.error || "Data processing failed");
+      if (failed > 0 && failed === files.length) {
+        throw new Error(`All ${files.length} file(s) failed to upload`);
       }
-
-      // Handle successful response (201)
-      if (processResponse.status === 201) {
-        return;
-      }
-
-      throw new Error("Unknown response status during processing");
     } catch (error) {
-      log.error("Failed to upload and process files:", error);
+      log.error("Failed to upload documents:", error);
       throw error;
     }
   }

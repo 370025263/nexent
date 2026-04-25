@@ -163,8 +163,11 @@ export const API_ENDPOINTS = {
     manageProviderModelList: `${API_BASE_URL}/model/manage/provider/list`,
     manageProviderModelCreate: `${API_BASE_URL}/model/manage/provider/create`,
   },
+  // knowledgeBase endpoints kept for out-of-scope methods (chunks, summary, dify, idata).
+  // MVP in-scope calls (list/create/delete/files/upload) now go through agentfsService directly.
+  // Full removal is a follow-up once all out-of-scope callers are also migrated.
   knowledgeBase: {
-    // Elasticsearch service
+    // Elasticsearch service (legacy — out-of-scope methods only)
     health: `${API_BASE_URL}/indices/health`,
     indices: `${API_BASE_URL}/indices`,
     checkName: `${API_BASE_URL}/indices/check_exist`,
