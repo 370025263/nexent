@@ -2816,12 +2816,12 @@ async def test_export_agent_by_agent_id_success(mock_search_agent_info, mock_cre
             usage=None
         ),
         ToolConfig(
-            class_name="KnowledgeBaseSearchTool",
+            class_name="AgentFSSearchKbTool",
             name="Knowledge Search",
             source="source2",
             params={"param2": "value2"},
             metadata={"some": "data"},
-            description="Knowledge base search tool",
+            description="AgentFS knowledge base search tool",
             inputs="search query",
             output_type="search results",
             usage=None
@@ -2880,9 +2880,9 @@ async def test_export_agent_by_agent_id_success(mock_search_agent_info, mock_cre
     assert len(result.tools) == 5
     assert result.managed_agents == mock_sub_agent_ids
 
-    # Verify KnowledgeBaseSearchTool metadata is empty
+    # Verify AgentFSSearchKbTool metadata is cleared on export (tenant-neutral)
     knowledge_tool = next(
-        tool for tool in result.tools if tool.class_name == "KnowledgeBaseSearchTool")
+        tool for tool in result.tools if tool.class_name == "AgentFSSearchKbTool")
     assert knowledge_tool.metadata == {}
 
     analyze_text_tool = next(

@@ -1203,9 +1203,10 @@ async def export_agent_by_agent_id(agent_id: int, tenant_id: str, user_id: str) 
         main_agent_id=agent_id, tenant_id=tenant_id)
     tool_list = await create_tool_config_list(agent_id=agent_id, tenant_id=tenant_id, user_id=user_id)
 
-    # Check if any tool is KnowledgeBaseSearchTool and set its metadata to empty dict
+    # Clear metadata for tools that carry per-tenant config (KB references,
+    # analysis tool settings) so exported agents are tenant-neutral.
     for tool in tool_list:
-        if tool.class_name in ["KnowledgeBaseSearchTool", "AnalyzeTextFileTool", "AnalyzeImageTool", "DataMateSearchTool"]:
+        if tool.class_name in ["AgentFSSearchKbTool", "AnalyzeTextFileTool", "AnalyzeImageTool"]:
             tool.metadata = {}
 
     # Get model_id and model display name from agent_info

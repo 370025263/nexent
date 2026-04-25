@@ -487,3 +487,37 @@ def upload_kb_file(*, tenant: str, user_id: str, name: str,
     if r.status_code == 403:
         raise AgentFSForbiddenError("denied")
     raise AgentFSUnavailableError(f"POST /upload {r.status_code}: {_err_message(r)}")
+
+
+def list_kb_files(*, tenant: str, user_token: str, name: str,
+                  path: str = "/") -> list[dict]:
+    """List files inside a KB directory. Returns a list of file entry dicts."""
+    from urllib.parse import quote
+    try:
+        with _client() as c:
+            r = c.get(f"/kb/{name}/files?path={quote(path, safe='')}",
+                      headers=_headers(tenant, user_token=user_token))
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 200:
+        return r.json().get("files") or r.json()
+    if r.status_code == 404:
+        raise FileNotFoundError(name)
+    raise AgentFSUnavailableError(f"GET /kb/{name}/files {r.status_code}: {_err_message(r)}")
+
+
+def read_kb_file(*, tenant: str, user_token: str, name: str,
+                 path: str) -> bytes:
+    """Download the raw bytes of a file from a KB."""
+    from urllib.parse import quote
+    try:
+        with _client() as c:
+            r = c.get(f"/kb/{name}/file?path={quote(path, safe='')}",
+                      headers=_headers(tenant, user_token=user_token))
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 200:
+        return r.content
+    if r.status_code == 404:
+        raise FileNotFoundError(path)
+    raise AgentFSUnavailableError(f"GET /kb/{name}/file {r.status_code}: {_err_message(r)}")
