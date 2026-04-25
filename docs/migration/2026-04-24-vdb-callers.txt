@@ -1,0 +1,85 @@
+=== vectordatabase_service ===
+backend/services/model_management_service.py:29:from services.vectordatabase_service import get_vector_db_core
+backend/services/tool_configuration_service.py:41:from services.vectordatabase_service import get_embedding_model, get_rerank_model, get_vector_db_core
+backend/services/tool_configuration_service.py:44:from services.vectordatabase_service import get_embedding_model, get_vector_db_core
+backend/services/file_management_service.py:34:from services.vectordatabase_service import ElasticSearchService, get_vector_db_core
+backend/agents/create_agent_info.py:13:from services.vectordatabase_service import (
+backend/apps/vectordatabase_app.py:12:from services.vectordatabase_service import (
+backend/apps/knowledge_summary_app.py:9:from services.vectordatabase_service import ElasticSearchService, get_vector_db_core
+
+=== datamate_service ===
+backend/apps/datamate_app.py:10:from services.datamate_service import (
+
+=== knowledge_db ===
+backend/services/datamate_service.py:13:from database.knowledge_db import upsert_knowledge_record, get_knowledge_info_by_tenant_and_source, delete_knowledge_record
+backend/services/tenant_service.py:21:from database.knowledge_db import get_knowledge_info_by_tenant_id, delete_knowledge_record
+backend/services/vectordatabase_service.py:32:from database.knowledge_db import (
+backend/services/knowledge/dispatcher.py:21:    In real usage, reads from database.knowledge_db. Tests mock this function
+backend/services/knowledge/dispatcher.py:25:    from database.knowledge_db import get_knowledge_record
+backend/apps/vectordatabase_app.py:21:from database.knowledge_db import get_index_name_by_knowledge_name, get_knowledge_record
+
+=== KnowledgeBaseSearchTool / DataMateSearchTool ===
+backend/services/agent_service.py:1206:    # Check if any tool is KnowledgeBaseSearchTool and set its metadata to empty dict
+backend/services/agent_service.py:1208:        if tool.class_name in ["KnowledgeBaseSearchTool", "AnalyzeTextFileTool", "AnalyzeImageTool", "DataMateSearchTool"]:
+backend/agents/create_agent_info.py:357:            if "KnowledgeBaseSearchTool" == tool.class_name:
+backend/agents/create_agent_info.py:371:                break  # Only process the first KnowledgeBaseSearchTool found
+backend/agents/create_agent_info.py:413:        "KnowledgeBaseSearchTool", "ExaSearchTool", "TavilySearchTool",
+backend/agents/create_agent_info.py:414:        "LinkupSearchTool", "DifySearchTool", "DataMateSearchTool",
+backend/agents/create_agent_info.py:498:        if tool_config.class_name == "KnowledgeBaseSearchTool":
+backend/agents/create_agent_info.py:512:        elif tool_config.class_name in ["DifySearchTool", "DataMateSearchTool"]:
+sdk/nexent/core/agents/nexent_agent.py:85:            if class_name == "KnowledgeBaseSearchTool":
+sdk/nexent/core/agents/nexent_agent.py:102:            elif class_name in ["DifySearchTool", "DataMateSearchTool"]:
+sdk/nexent/core/tools/README.md:15:- **KnowledgeBaseSearchTool**: 本地知识库搜索工具
+sdk/nexent/core/tools/README.md:63:- **示例**: `ExaSearchTool`, `KnowledgeBaseSearchTool`
+sdk/nexent/core/tools/README.md:73:  - `a`: 知识库搜索 (KnowledgeBaseSearchTool)
+sdk/nexent/core/tools/knowledge_base_search_tool.py:20:class KnowledgeBaseSearchTool(Tool):
+sdk/nexent/core/tools/knowledge_base_search_tool.py:132:            f"KnowledgeBaseSearchTool called with query: '{query}', search_mode: '{search_mode}', index_names: {search_index_names}"
+sdk/nexent/core/tools/datamate_search_tool.py:19:class DataMateSearchTool(Tool):
+sdk/nexent/core/tools/datamate_search_tool.py:104:        """Initialize the DataMateSearchTool.
+sdk/nexent/core/tools/datamate_search_tool.py:119:            raise ValueError("server_url is required for DataMateSearchTool")
+sdk/nexent/core/tools/datamate_search_tool.py:222:            f"DataMateSearchTool called with query: '{query}', base_url: '{self.server_base_url}', "
+sdk/nexent/core/tools/README_EN.md:15:- **KnowledgeBaseSearchTool**: Local knowledge base search tool
+sdk/nexent/core/tools/README_EN.md:63:- **Examples**: `ExaSearchTool`, `KnowledgeBaseSearchTool`
+sdk/nexent/core/tools/README_EN.md:73:  - `a`: Knowledge base search (KnowledgeBaseSearchTool)
+sdk/nexent/core/tools/__init__.py:3:from .knowledge_base_search_tool import KnowledgeBaseSearchTool
+sdk/nexent/core/tools/__init__.py:5:from .datamate_search_tool import DataMateSearchTool
+sdk/nexent/core/tools/__init__.py:30:    "KnowledgeBaseSearchTool",
+sdk/nexent/core/tools/__init__.py:32:    "DataMateSearchTool",
+
+=== VectorDatabaseType / ELASTICSEARCH_ / DATAMATE_ ===
+backend/services/datamate_service.py:11:from consts.const import DATAMATE_URL
+backend/services/datamate_service.py:90:        DATAMATE_URL, tenant_id=tenant_id)
+backend/services/datamate_service.py:151:        DATAMATE_URL, tenant_id=tenant_id)
+backend/services/datamate_service.py:288:        DATAMATE_URL, tenant_id=tenant_id)
+backend/services/config_sync_service.py:9:    DATAMATE_URL,
+backend/services/config_sync_service.py:147:        "datamateUrl": tenant_config_manager.get_app_config(DATAMATE_URL, tenant_id=tenant_id) or "",
+backend/services/vectordatabase_service.py:29:from consts.const import DATAMATE_URL, ES_API_KEY, ES_HOST, LANGUAGE, VectorDatabaseType, IS_SPEED_MODE, PERMISSION_EDIT, PERMISSION_READ
+backend/services/vectordatabase_service.py:96:    db_type: VectorDatabaseType = VectorDatabaseType.ELASTICSEARCH, tenant_id: Optional[str] = None,
+backend/services/vectordatabase_service.py:111:    if db_type == VectorDatabaseType.ELASTICSEARCH:
+backend/services/vectordatabase_service.py:119:    if db_type == VectorDatabaseType.DATAMATE:
+backend/services/vectordatabase_service.py:122:                DATAMATE_URL, tenant_id=tenant_id)
+backend/data_process/app.py:9:from consts.const import ELASTICSEARCH_SERVICE, REDIS_BACKEND_URL, REDIS_URL
+backend/data_process/app.py:30:    elasticsearch_service=ELASTICSEARCH_SERVICE,
+backend/consts/error_message.py:113:        ErrorCode.DATAMATE_CONNECTION_FAILED: "Failed to connect to DataMate service.",
+backend/data_process/tasks.py:18:from consts.const import ELASTICSEARCH_SERVICE
+backend/data_process/tasks.py:695:            elasticsearch_url = ELASTICSEARCH_SERVICE
+backend/data_process/tasks.py:698:                    "message": "ELASTICSEARCH_SERVICE env is not set",
+backend/consts/const.py:16:class VectorDatabaseType(str, Enum):
+backend/consts/const.py:22:ES_HOST = os.getenv("ELASTICSEARCH_HOST")
+backend/consts/const.py:23:ES_API_KEY = os.getenv("ELASTICSEARCH_API_KEY")
+backend/consts/const.py:26:ELASTICSEARCH_SERVICE = os.getenv("ELASTICSEARCH_SERVICE")
+backend/consts/const.py:173:ELASTICSEARCH_REQUEST_TIMEOUT = int(
+backend/consts/const.py:174:    os.getenv("ELASTICSEARCH_REQUEST_TIMEOUT", "30"))
+backend/consts/const.py:295:DATAMATE_URL = "DATAMATE_URL"
+backend/consts/error_code.py:154:    DATAMATE_CONNECTION_FAILED = "130101"  # DataMate connection failed
+backend/data_process/worker.py:40:    ELASTICSEARCH_SERVICE,
+backend/data_process/worker.py:125:            'ELASTICSEARCH_SERVICE': ELASTICSEARCH_SERVICE
+sdk/nexent/core/tools/datamate_search_tool.py:74:    tool_sign = ToolSign.DATAMATE_SEARCH.value
+sdk/nexent/core/utils/tools_common_message.py:12:    DATAMATE_SEARCH = "e"  # DataMate search tool identifier
+sdk/nexent/core/utils/tools_common_message.py:26:    "datamate_search": ToolSign.DATAMATE_SEARCH.value,
+
+=== app router includes ===
+backend/apps/vectordatabase_app.py:25:logger = logging.getLogger("vectordatabase_app")
+backend/apps/config_app.py:6:from apps.datamate_app import router as datamate_router
+backend/apps/config_app.py:7:from apps.vectordatabase_app import router as vectordatabase_router
+backend/apps/datamate_app.py:19:logger = logging.getLogger("datamate_app")
