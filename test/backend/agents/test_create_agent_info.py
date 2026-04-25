@@ -192,6 +192,7 @@ from backend.agents.create_agent_info import (
     _extract_url_from_card,
     _build_external_agent_config,
     _get_external_a2a_agents,
+    _build_kb_summary,
 )
 
 # Import constants for testing
@@ -3306,6 +3307,112 @@ class TestGetExternalA2AAgents:
                 mock_logger.error.assert_called_once()
                 assert "FAILED" in mock_logger.error.call_args[0][0]
                 assert "Database error" in mock_logger.error.call_args[0][0]
+
+
+class TestBuildKbSummary:
+    """Tests for the _build_kb_summary function (Follow-up 3)."""
+
+    def _make_kb_tool(self, class_name: str, kb_names: list) -> MagicMock:
+        tool = MagicMock()
+        tool.class_name = class_name
+        tool.params = {"kb_names": kb_names}
+        return tool
+
+    def _make_legacy_kb_tool(self, index_names: list) -> MagicMock:
+        tool = MagicMock()
+        tool.class_name = "KnowledgeBaseSearchTool"
+        tool.params = {"index_names": index_names}
+        return tool
+
+    def test_no_kb_tools_returns_empty_string(self):
+        """With no KB search tools the summary should be empty."""
+        other = MagicMock()
+        other.class_name = "TavilySearchTool"
+        other.params = {}
+        result = _build_kb_summary([other], "tenant_1", "user_1")
+        assert result == ""
+
+    def test_empty_tool_list_returns_empty_string(self):
+        result = _build_kb_summary([], "tenant_1", "user_1")
+        assert result == ""
+
+    def test_kb_tool_with_no_names_returns_empty_string(self):
+        """A KnowledgeBaseSearchTool with empty index_names returns empty."""
+        tool = self._make_legacy_kb_tool([])
+        result = _build_kb_summary([tool], "tenant_1", "user_1")
+        assert result == ""
+
+    def test_get_kb_info_description_used(self):
+        """Description from agentfs_service.get_kb_info is included in output."""
+        import services as svc_mod
+        mock_agentfs = MagicMock()
+        mock_agentfs.get_user_token.return_value = "ut"
+        mock_agentfs.get_kb_info.return_value = {"name": "kb1", "description": "A description"}
+        svc_mod.agentfs_service = mock_agentfs
+
+        tool = self._make_legacy_kb_tool(["kb1"])
+        result = _build_kb_summary([tool], "tenant_1", "user_1")
+        assert "kb1" in result
+        assert "A description" in result
+
+    def test_file_not_found_logs_warning_fallback_empty(self):
+        """FileNotFoundError for a KB logs a warning and returns empty summary."""
+        import services as svc_mod
+        mock_agentfs = MagicMock()
+        mock_agentfs.get_user_token.return_value = "ut"
+        mock_agentfs.get_kb_info.side_effect = FileNotFoundError("kb-missing")
+        svc_mod.agentfs_service = mock_agentfs
+
+        tool = self._make_legacy_kb_tool(["kb-missing"])
+        with patch("backend.agents.create_agent_info.logger") as mock_logger:
+            result = _build_kb_summary([tool], "tenant_1", "user_1")
+        assert result == ""
+        mock_logger.warning.assert_called()
+        warning_msg = mock_logger.warning.call_args[0][0]
+        assert "kb-missing" in warning_msg
+
+    def test_unavailable_agentfs_logs_warning_fallback_empty(self):
+        """Exception from get_user_token logs a warning and returns empty string."""
+        import services as svc_mod
+        mock_agentfs = MagicMock()
+        mock_agentfs.get_user_token.side_effect = Exception("sidecar down")
+        svc_mod.agentfs_service = mock_agentfs
+
+        tool = self._make_legacy_kb_tool(["kb1"])
+        with patch("backend.agents.create_agent_info.logger") as mock_logger:
+            result = _build_kb_summary([tool], "tenant_1", "user_1")
+        assert result == ""
+        mock_logger.warning.assert_called()
+
+    def test_multiple_kb_names_descriptions_joined(self):
+        """Multiple KBs with descriptions are joined with double newlines."""
+        import services as svc_mod
+        mock_agentfs = MagicMock()
+        mock_agentfs.get_user_token.return_value = "ut"
+        mock_agentfs.get_kb_info.side_effect = [
+            {"name": "kb1", "description": "First KB"},
+            {"name": "kb2", "description": "Second KB"},
+        ]
+        svc_mod.agentfs_service = mock_agentfs
+
+        tool = self._make_legacy_kb_tool(["kb1", "kb2"])
+        result = _build_kb_summary([tool], "tenant_1", "user_1")
+        assert "First KB" in result
+        assert "Second KB" in result
+        assert "kb1" in result
+        assert "kb2" in result
+
+    def test_kb_without_description_omitted(self):
+        """A KB with empty description is omitted from the summary."""
+        import services as svc_mod
+        mock_agentfs = MagicMock()
+        mock_agentfs.get_user_token.return_value = "ut"
+        mock_agentfs.get_kb_info.return_value = {"name": "kb1", "description": ""}
+        svc_mod.agentfs_service = mock_agentfs
+
+        tool = self._make_legacy_kb_tool(["kb1"])
+        result = _build_kb_summary([tool], "tenant_1", "user_1")
+        assert result == ""
 
 
 if __name__ == "__main__":

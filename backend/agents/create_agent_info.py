@@ -227,6 +227,73 @@ def _get_skill_script_tools(
         return []
 
 
+_KB_SEARCH_CLASS_NAMES = {
+    "KnowledgeBaseSearchTool",
+    "AgentFSSearchKbTool",
+}
+
+
+def _build_kb_summary(tool_list: list, tenant_id: str, user_id: str) -> str:
+    """Fetch KB descriptions from AgentFS for all KB search tools in tool_list.
+
+    Collects unique KB names from KnowledgeBaseSearchTool and
+    AgentFSSearchKbTool tool params, then calls agentfs_service.get_kb_info for
+    each to retrieve the ``description`` field. Failures per-KB are logged
+    with a warning and skipped rather than crashing the agent-info build.
+
+    Returns an empty string if there are no KB search tools, if no KB names
+    can be resolved, or if AgentFS is unavailable.
+    """
+    try:
+        from services import agentfs_service
+    except ImportError:
+        return ""
+
+    # Collect unique KB names from the relevant tools.
+    kb_names: list[str] = []
+    seen: set[str] = set()
+    for tool in tool_list:
+        try:
+            cls = getattr(tool, "class_name", None)
+        except Exception:
+            continue
+        if cls not in _KB_SEARCH_CLASS_NAMES:
+            continue
+        params = getattr(tool, "params", {}) or {}
+        # KnowledgeBaseSearchTool uses "index_names" (legacy name list).
+        # AgentFSSearchKbTool uses "kb_names" (or no pre-configured list).
+        names = params.get("kb_names") or params.get("index_names") or []
+        for name in names:
+            if name and name not in seen:
+                seen.add(name)
+                kb_names.append(name)
+
+    if not kb_names:
+        return ""
+
+    # Obtain a user token for AgentFS requests.
+    try:
+        user_token = agentfs_service.get_user_token(tenant_id, user_id)
+    except Exception as e:
+        logger.warning(f"Failed to obtain AgentFS token for KB summary: {e}")
+        return ""
+
+    parts: list[str] = []
+    for kb_name in kb_names:
+        try:
+            info = agentfs_service.get_kb_info(
+                tenant=tenant_id, user_token=user_token, name=kb_name)
+            description = info.get("description") or ""
+            if description:
+                parts.append(f"**{kb_name}**: {description}")
+        except FileNotFoundError:
+            logger.warning(f"KB {kb_name!r} not found in AgentFS; skipping summary")
+        except Exception as e:
+            logger.warning(f"Failed to fetch AgentFS summary for KB {kb_name!r}: {e}")
+
+    return "\n\n".join(parts) + "\n\n" if parts else ""
+
+
 async def create_model_config_list(tenant_id):
     records = get_model_records({"model_type": "llm"}, tenant_id)
     model_list = []
@@ -345,11 +412,10 @@ async def create_agent_config(
             # Bubble up to streaming layer so it can emit <MEM_FAILED> and fall back
             raise Exception(f"Failed to retrieve memory list: {e}")
 
-    # KB summary is no longer fetched from legacy ElasticSearch indices.
-    # AgentFS-backed knowledge bases surface their summaries via the AgentFS
-    # sidecar; the prompt template receives an empty string until that path
-    # is wired up (post N2.5).
-    knowledge_base_summary = ""
+    # Build KB summary by fetching the description field from AgentFS for
+    # each KB name referenced in the agent's KB search tools.
+    knowledge_base_summary = _build_kb_summary(
+        tool_list=tool_list, tenant_id=tenant_id, user_id=user_id)
 
     # Assemble system_prompt
     # Get skills list for prompt template
@@ -369,7 +435,7 @@ async def create_agent_config(
             # sidecar partitions data by this exact string; do not substitute
             # AGENTFS_DEFAULT_TENANT here because that may not match what
             # the workspace was created under.
-            ut = agentfs_service._user_token(tenant=tenant_id, user_id=user_id)
+            ut = agentfs_service.get_user_token(tenant_id, user_id)
             workspaces = agentfs_service.list_workspaces(
                 tenant=tenant_id, user_token=ut,
             )
