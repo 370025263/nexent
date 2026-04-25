@@ -410,6 +410,25 @@ def reprocess_kb(name: str, req: ReprocessReq,
     return JSONResponse(status_code=HTTPStatus.ACCEPTED, content=r)
 
 
+@router.get("/kb/{name}/files")
+def kb_file_list(name: str, path: str = "/",
+                 user_tenant: tuple = Depends(require_user)):
+    """List files inside a KB directory. Reads dir.yml-backed metadata
+    via the AgentFS /kb/{name}/files endpoint."""
+    user_id, tenant_id = user_tenant
+    ut = _user_token_for(tenant_id, user_id)
+    try:
+        entries = agentfs_service.list_kb_files(
+            tenant=tenant_id, user_token=ut, name=name, path=path,
+        )
+    except FileNotFoundError:
+        raise HTTPException(HTTPStatus.NOT_FOUND, "kb not found")
+    except AgentFSUnavailableError as e:
+        raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+    return JSONResponse(status_code=HTTPStatus.OK,
+                        content={"entries": entries})
+
+
 @router.post("/kb/{name}/files/upload")
 async def kb_file_upload(name: str, file: UploadFile = File(...),
                          user_tenant: tuple = Depends(require_user)):

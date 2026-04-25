@@ -483,27 +483,19 @@ class KnowledgeBaseService {
     }
   }
 
-  // New method to check knowledge base name against the new endpoint
+  // Check knowledge base name (post-N1: backed by AgentFS getKbInfo)
   async checkKnowledgeBaseName(
     name: string
   ): Promise<{ status: string; action?: string }> {
     try {
-      const response = await fetch(API_ENDPOINTS.knowledgeBase.checkName, {
-        method: "POST",
-        headers: {
-          ...getAuthHeaders(),
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ knowledge_name: name }),
-      });
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || "Server error during name check");
+      await agentfsService.getKbInfo(name);
+      return { status: NAME_CHECK_STATUS.EXISTS_IN_TENANT };
+    } catch (error: any) {
+      // 404 means available; anything else is a real failure
+      if (error?.status === 404 || /not found/i.test(String(error?.message))) {
+        return { status: NAME_CHECK_STATUS.AVAILABLE };
       }
-      return await response.json();
-    } catch (error) {
       log.error("Failed to check knowledge base name:", error);
-      // Return a specific status to indicate a failed check, so UI can handle it.
       return { status: NAME_CHECK_STATUS.CHECK_FAILED };
     }
   }
@@ -560,7 +552,8 @@ class KnowledgeBaseService {
   async getAllFiles(kbId: string, kbSource?: string): Promise<Document[]> {
     // DataMate source is out-of-scope for MVP; fall through to AgentFS.
     try {
-      const entries = await agentfsService.listFiles(`/knowledge/${kbId}`);
+      // /list is workspace-only; use the KB-specific endpoint instead.
+      const entries = await agentfsService.listKbFiles(kbId);
       return entries
         .filter((e) => !e.is_dir && !e.name.startsWith(".agent_file_meta"))
         .map((e) => ({

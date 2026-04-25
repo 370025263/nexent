@@ -435,6 +435,28 @@ export async function reprocessKb(
   }
 }
 
+export async function listKbFiles(
+  name: string,
+  path: string = "/",
+): Promise<FileEntry[]> {
+  try {
+    const qs = new URLSearchParams({ path });
+    const res = await fetch(
+      `${BASE}/kb/${encodeURIComponent(name)}/files?${qs}`,
+      { method: "GET" },
+    );
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`AgentFS GET kb files → ${res.status}: ${text}`);
+    }
+    const data = await res.json();
+    return (data.entries ?? data.files ?? []) as FileEntry[];
+  } catch (err) {
+    log.error("agentfsService.listKbFiles failed:", err);
+    throw err;
+  }
+}
+
 export async function uploadKbFile(name: string, file: File): Promise<{
   uploaded: Array<{ path: string; size: number }>;
 }> {
