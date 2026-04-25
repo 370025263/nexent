@@ -38,10 +38,9 @@ from database.tool_db import (
 )
 from mcpadapt.smolagents_adapter import _sanitize_function_name
 from services.file_management_service import get_llm_model
-from services.vectordatabase_service import get_embedding_model, get_rerank_model, get_vector_db_core
+from services.vectordatabase_service import get_rerank_model
 from database.client import minio_client
 from services.image_service import get_vlm_model
-from services.vectordatabase_service import get_embedding_model, get_vector_db_core
 from utils.langchain_utils import discover_langchain_modules
 from utils.tool_utils import get_local_tools_classes, get_local_tools_description_zh
 
@@ -703,26 +702,9 @@ def _validate_local_tool(
                 else:
                     instantiation_params[param_name] = param.default
 
-        if tool_name == "knowledge_base_search":
-            embedding_model = get_embedding_model(tenant_id=tenant_id)
-            vdb_core = get_vector_db_core()
-
-            # Get rerank configuration
-            rerank = instantiation_params.get("rerank", False)
-            rerank_model_name = instantiation_params.get("rerank_model_name", "")
-            rerank_model = None
-            if rerank and rerank_model_name:
-                rerank_model = get_rerank_model(tenant_id=tenant_id, model_name=rerank_model_name)
-
-            params = {
-                **instantiation_params,
-                'vdb_core': vdb_core,
-                'embedding_model': embedding_model,
-                'rerank_model': rerank_model,
-            }
-            tool_instance = tool_class(**params)
-        elif tool_name in ["dify_search", "datamate_search"]:
-            # Get rerank configuration for dify and datamate search tools
+        if tool_name == "dify_search":
+            # KB and DataMate search tools were removed in 2026-04-24 platform
+            # cut; AgentFSSearchKbTool replaces them. Dify retains rerank.
             rerank = instantiation_params.get("rerank", False)
             rerank_model_name = instantiation_params.get("rerank_model_name", "")
             rerank_model = None
