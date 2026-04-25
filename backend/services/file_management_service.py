@@ -31,7 +31,6 @@ from database.attachment_db import (
     list_files,
     upload_fileobj,
 )
-from services.vectordatabase_service import ElasticSearchService, get_vector_db_core
 from utils.config_utils import tenant_config_manager, get_model_name_from_config
 from utils.file_management_utils import save_upload_file
 
@@ -94,44 +93,9 @@ async def upload_files_impl(destination: str, file: List[UploadFile], folder: st
                 error_msg = result.get('error', 'Unknown error')
                 errors.append(f"Failed to upload {file_name}: {error_msg}")
 
-        # Resolve filename conflicts against existing KB documents by renaming (e.g., name -> name_1)
-        if index_name:
-            try:
-                vdb_core = get_vector_db_core()
-                existing = await ElasticSearchService.list_files(index_name, include_chunks=False, vdb_core=vdb_core)
-                existing_files = existing.get(
-                    "files", []) if isinstance(existing, dict) else []
-                # Prefer 'file' field; fall back to 'filename' if present
-                existing_names = set()
-                for item in existing_files:
-                    name = (item.get("file") or item.get(
-                        "filename") or "").strip()
-                    if name:
-                        existing_names.add(name.lower())
-
-                def make_unique_names(original_names: List[str], taken_lower: set) -> List[str]:
-                    unique_list: List[str] = []
-                    local_taken = set(taken_lower)
-                    for original in original_names:
-                        base, ext = os.path.splitext(original or "")
-                        candidate = original or ""
-                        if not candidate:
-                            unique_list.append(candidate)
-                            continue
-                        suffix = 1
-                        # Ensure case-insensitive uniqueness
-                        while candidate.lower() in local_taken:
-                            candidate = f"{base}_{suffix}{ext}"
-                            suffix += 1
-                        unique_list.append(candidate)
-                        local_taken.add(candidate.lower())
-                    return unique_list
-
-                uploaded_filenames[:] = make_unique_names(
-                    uploaded_filenames, existing_names)
-            except Exception as e:
-                logger.warning(
-                    f"Failed to resolve filename conflicts for index '{index_name}': {str(e)}")
+        # NOTE: Legacy ES-based filename conflict resolution was removed (N2.5).
+        # KB files are now managed by AgentFS; conflict resolution is handled
+        # at the AgentFS layer when files are ingested.
     else:
         raise Exception("Invalid destination. Must be 'local' or 'minio'.")
     return errors, uploaded_file_paths, uploaded_filenames

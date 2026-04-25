@@ -82,24 +82,7 @@ class NexentAgent:
         if tool_class is None:
             raise ValueError(f"{class_name} not found in local")
         else:
-            if class_name == "KnowledgeBaseSearchTool":
-                # Filter out conflicting parameters from params to avoid conflicts
-                # These parameters have exclude=True and cannot be passed to __init__
-                # due to smolagents.tools.Tool wrapper restrictions
-                filtered_params = {k: v for k, v in params.items()
-                                   if k not in ["vdb_core", "embedding_model", "observer", "rerank_model"]}
-                # Create instance with only non-excluded parameters
-                tools_obj = tool_class(**filtered_params)
-                # Set excluded parameters directly as attributes after instantiation
-                # This bypasses smolagents wrapper restrictions
-                tools_obj.observer = self.observer
-                tools_obj.vdb_core = tool_config.metadata.get(
-                    "vdb_core", None) if tool_config.metadata else None
-                tools_obj.embedding_model = tool_config.metadata.get(
-                    "embedding_model", None) if tool_config.metadata else None
-                tools_obj.rerank_model = tool_config.metadata.get(
-                    "rerank_model", None) if tool_config.metadata else None
-            elif class_name in ["DifySearchTool", "DataMateSearchTool"]:
+            if class_name in ["DifySearchTool", "DataMateSearchTool"]:
                 # These parameters have exclude=True and cannot be passed to __init__
                 filtered_params = {k: v for k, v in params.items()
                                    if k not in ["observer", "rerank_model"]}

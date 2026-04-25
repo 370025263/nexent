@@ -10,12 +10,7 @@ from nexent.core.agents.agent_model import AgentRunInfo, ModelConfig, AgentConfi
 from nexent.memory.memory_service import search_memory_in_levels
 
 from services.file_management_service import get_llm_model
-from services.vectordatabase_service import (
-    ElasticSearchService,
-    get_vector_db_core,
-    get_embedding_model,
-    get_rerank_model,
-)
+from services.vectordatabase_service import get_rerank_model
 from services.remote_mcp_service import get_remote_mcp_server_list
 
 from database.a2a_agent_db import PROTOCOL_JSONRPC
@@ -350,27 +345,11 @@ async def create_agent_config(
             # Bubble up to streaming layer so it can emit <MEM_FAILED> and fall back
             raise Exception(f"Failed to retrieve memory list: {e}")
 
-    # Build knowledge base summary
+    # KB summary is no longer fetched from legacy ElasticSearch indices.
+    # AgentFS-backed knowledge bases surface their summaries via the AgentFS
+    # sidecar; the prompt template receives an empty string until that path
+    # is wired up (post N2.5).
     knowledge_base_summary = ""
-    try:
-        for tool in tool_list:
-            if "KnowledgeBaseSearchTool" == tool.class_name:
-                index_names = tool.params.get("index_names")
-                if index_names:
-                    for index_name in index_names:
-                        try:
-                            message = ElasticSearchService().get_summary(index_name=index_name)
-                            summary = message.get("summary", "")
-                            knowledge_base_summary += f"**{index_name}**: {summary}\n\n"
-                        except Exception as e:
-                            logger.warning(
-                                f"Failed to get summary for knowledge base {index_name}: {e}")
-                else:
-                    # TODO: Prompt should be refactored to yaml file
-                    knowledge_base_summary = "当前没有可用的知识库索引。\n" if language == 'zh' else "No knowledge base indexes are currently available.\n"
-                break  # Only process the first KnowledgeBaseSearchTool found
-    except Exception as e:
-        logger.error(f"Failed to build knowledge base summary: {e}")
 
     # Assemble system_prompt
     # Get skills list for prompt template
@@ -495,21 +474,7 @@ async def create_tool_config_list(agent_id, tenant_id, user_id, version_no: int 
                     break
 
         # special logic for search tools that may use reranking models
-        if tool_config.class_name == "KnowledgeBaseSearchTool":
-            rerank = param_dict.get("rerank", False)
-            rerank_model_name = param_dict.get("rerank_model_name", "")
-            rerank_model = None
-            if rerank and rerank_model_name:
-                rerank_model = get_rerank_model(
-                    tenant_id=tenant_id, model_name=rerank_model_name
-                )
-
-            tool_config.metadata = {
-                "vdb_core": get_vector_db_core(),
-                "embedding_model": get_embedding_model(tenant_id=tenant_id),
-                "rerank_model": rerank_model,
-            }
-        elif tool_config.class_name in ["DifySearchTool", "DataMateSearchTool"]:
+        if tool_config.class_name in ["DifySearchTool", "DataMateSearchTool"]:
             rerank = param_dict.get("rerank", False)
             rerank_model_name = param_dict.get("rerank_model_name", "")
             rerank_model = None
