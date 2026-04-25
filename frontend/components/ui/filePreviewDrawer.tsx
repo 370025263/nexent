@@ -8,6 +8,7 @@ import { Download, Minus, Plus, RotateCw, X } from 'lucide-react';
 import Papa from 'papaparse';
 import { FilePreviewProps } from '@/types/chat';
 import { storageService } from '@/services/storageService';
+import { getKbFilePreviewUrl } from '@/services/agentfsService';
 import { MarkdownRenderer, extractMarkdownHeadings, type MarkdownHeading } from '@/components/ui/markdownRenderer';
 import log from '@/lib/logger';
 
@@ -329,6 +330,7 @@ export function FilePreviewDrawer({
   fileName,
   fileType: providedFileType,
   fileSize,
+  kbName,
   onClose,
 }: Readonly<FilePreviewProps>) {
   const { t } = useTranslation('common');
@@ -546,7 +548,9 @@ export function FilePreviewDrawer({
           return;
         }
 
-        const url = storageService.getPreviewUrl(objectName, fileName);
+        const url = kbName
+          ? getKbFilePreviewUrl(kbName, objectName, { filename: fileName })
+          : storageService.getPreviewUrl(objectName, fileName);
         setPreviewUrl(url);
         previewUrlRef.current = url;
 
@@ -566,7 +570,7 @@ export function FilePreviewDrawer({
     };
 
     loadPreview();
-  }, [open, objectName, fileName, detectedFileType, t, fetchTextChunk, resetTextPreviewState, isEmptyFile]);
+  }, [open, objectName, fileName, kbName, detectedFileType, t, fetchTextChunk, resetTextPreviewState, isEmptyFile]);
 
   useEffect(() => {
     if (!open) {
@@ -623,6 +627,20 @@ export function FilePreviewDrawer({
 
   const handleDownload = async () => {
     try {
+      if (kbName) {
+        const downloadUrl = getKbFilePreviewUrl(kbName, objectName, {
+          filename: fileName,
+          download: true,
+        });
+        const link = document.createElement('a');
+        link.href = downloadUrl;
+        link.download = fileName;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        setTimeout(() => document.body.removeChild(link), 100);
+        return;
+      }
       await storageService.downloadFile(objectName, fileName);
     } catch (err) {
       log.error('Failed to download file:', err);

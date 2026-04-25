@@ -110,6 +110,9 @@ export interface FilePreviewProps {
   fileName: string;
   fileType?: string;
   fileSize?: number;
+  // When set, the drawer streams via /api/agentfs/kb/{kbName}/file?path=<objectName>
+  // instead of the legacy MinIO route. `objectName` is the path within the KB.
+  kbName?: string;
   onClose: () => void;
 }
 

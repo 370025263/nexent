@@ -224,6 +224,24 @@ export async function previewFile(path: string): Promise<Response> {
 }
 
 /**
+ * Build a stable URL for streaming a single KB file. Supports HTTP Range
+ * (the nexent proxy buffers the AgentFS body and slices) so the chunked
+ * preview reader works without changes.
+ *
+ * `path` is the file path within the KB (e.g. "smoke-doc.md" or "sub/a.txt").
+ */
+export function getKbFilePreviewUrl(
+  kbName: string,
+  path: string,
+  opts?: { filename?: string; download?: boolean }
+): string {
+  const params = new URLSearchParams({ path });
+  if (opts?.filename) params.set("filename", opts.filename);
+  if (opts?.download) params.set("download", "1");
+  return `${BASE}/kb/${encodeURIComponent(kbName)}/file?${params.toString()}`;
+}
+
+/**
  * Grant access to a file path for another user.
  */
 export async function grantFile(

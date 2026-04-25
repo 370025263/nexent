@@ -158,6 +158,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
       fileName: string;
       fileType?: string;
       fileSize?: number;
+      kbName?: string;
     } | null>(null);
 
     // Use fixed height instead of percentage
@@ -847,7 +848,23 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                           <div className="flex gap-2">
                             <button
                               onClick={() => {
-                                const objectName =  extractObjectNameFromUrl(doc.id) || undefined;
+                                // For AgentFS-backed KBs, doc.id is the file path within
+                                // the KB (e.g. "smoke-doc.md"); pass it together with the
+                                // KB name so the drawer streams via /agentfs/kb/.../file
+                                // instead of the legacy MinIO route.
+                                const kbName = knowledgeBaseId || knowledgeBaseName;
+                                if (kbName) {
+                                  setSelectedFile({
+                                    objectName: doc.id,
+                                    fileName: doc.name,
+                                    fileType: doc.type,
+                                    fileSize: doc.size,
+                                    kbName,
+                                  });
+                                  return;
+                                }
+
+                                const objectName = extractObjectNameFromUrl(doc.id) || undefined;
                                 if (!objectName) {
                                   message.warning(t("filePreview.previewFailed"));
                                   return;
@@ -934,6 +951,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
             fileName={selectedFile.fileName}
             fileType={selectedFile.fileType}
             fileSize={selectedFile.fileSize}
+            kbName={selectedFile.kbName}
             onClose={() => setSelectedFile(null)}
           />
         )}

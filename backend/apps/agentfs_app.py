@@ -447,3 +447,74 @@ async def kb_file_upload(name: str, file: UploadFile = File(...),
     except AgentFSUnavailableError as e:
         raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
     return JSONResponse(status_code=HTTPStatus.OK, content=r)
+
+
+@router.get("/kb/{name}/file")
+def kb_file_read(name: str,
+                 path: str = Query(..., description="File path within the KB"),
+                 filename: Optional[str] = Query(None),
+                 download: Optional[str] = Query(None),
+                 range_header: Optional[str] = Header(None, alias="Range"),
+                 user_tenant: tuple = Depends(require_user)):
+    """Stream the bytes of a single KB file with optional Range support.
+
+    AgentFS exposes /kb/{name}/file but does not implement HTTP Range; the
+    proxy buffers the full file once and slices according to the Range
+    header so the FilePreviewDrawer chunked reader works unchanged.
+    """
+    import mimetypes
+
+    user_id, tenant_id = user_tenant
+    ut = _user_token_for(tenant_id, user_id)
+    try:
+        content = agentfs_service.read_kb_file(
+            tenant=tenant_id, user_token=ut, name=name, path=path,
+        )
+    except FileNotFoundError:
+        raise HTTPException(HTTPStatus.NOT_FOUND, f"file not found: {path}")
+    except AgentFSUnavailableError as e:
+        raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+
+    actual_name = filename or path.rsplit("/", 1)[-1] or name
+    ctype = mimetypes.guess_type(actual_name)[0] or "application/octet-stream"
+    disposition = (
+        f'attachment; filename="{actual_name}"' if download else "inline"
+    )
+    total = len(content)
+
+    if range_header and range_header.startswith("bytes="):
+        try:
+            s, _, e = range_header[6:].partition("-")
+            start = int(s) if s else 0
+            end = int(e) if e else total - 1
+        except ValueError:
+            raise HTTPException(HTTPStatus.BAD_REQUEST, "invalid Range header")
+        if start >= total:
+            raise HTTPException(
+                HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE,
+                "range out of bounds",
+            )
+        end = min(end, total - 1)
+        chunk = content[start:end + 1]
+        return Response(
+            content=chunk,
+            status_code=HTTPStatus.PARTIAL_CONTENT,
+            headers={
+                "Content-Type": ctype,
+                "Content-Length": str(len(chunk)),
+                "Content-Range": f"bytes {start}-{end}/{total}",
+                "Content-Disposition": disposition,
+                "Accept-Ranges": "bytes",
+            },
+        )
+
+    return Response(
+        content=content,
+        status_code=HTTPStatus.OK,
+        headers={
+            "Content-Type": ctype,
+            "Content-Length": str(total),
+            "Content-Disposition": disposition,
+            "Accept-Ranges": "bytes",
+        },
+    )
