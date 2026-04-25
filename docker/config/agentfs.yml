@@ -1,0 +1,87 @@
+server:
+  host: "0.0.0.0"
+  port: 8080
+  tenant_root: "/data/agentfs"
+  max_upload_bytes: 104857600
+  workers: 4
+
+auth:
+  user_token_ttl: 86400
+  agent_token_ttl: 3600
+  grant_ttl: null
+  admin_token: "${AGENTFS_ADMIN_TOKEN:-}"
+
+mounts:
+  - vpath: "/workspace"
+    type: local
+    source: "/data/agentfs/workspace"
+  - vpath: "/knowledge"
+    type: local
+    source: "/data/knowledge"
+  - vpath: "/skill"
+    type: local
+    source: "/data/agentfs/skills"
+  - vpath: "/memory"
+    type: local
+    source: "/data/agentfs/memories"
+
+knowledge:
+  default_backend: "local"
+  processing:
+    chunk_size: 512
+    chunk_overlap: 50
+    enable_summary: true
+    enable_outline: true
+    enable_embedding: false
+    model:
+      base_url: "${SUMMARY_MODEL_BASE_URL:-https://api.deepseek.com}"
+      api_key:  "${SUMMARY_MODEL_API_KEY:-}"
+      name:     "${SUMMARY_MODEL_NAME:-deepseek-v4-flash}"
+      max_output_tokens: 1024
+      timeout_seconds: 60
+  backends:
+    - id: "local"
+      type: "fs"
+      enabled: true
+      mount: "/knowledge"
+      search:
+        engine: "ripgrep"
+        max_results: 20
+        context_lines: 2
+        max_filesize: "10M"
+        case_sensitive: false
+        timeout_seconds: 5
+    - id: "es-prod"
+      type: "elasticsearch"
+      enabled: false
+      base_url: "${ES_BASE_URL:-}"
+      api_key:  "${ES_API_KEY:-}"
+      verify_certs: false
+      index_template: "kb-{tenant}-{kb}"
+      search:
+        engine: "hybrid"
+        top_k: 5
+        hybrid_weight: 0.7
+        embedding:
+          base_url: "${EMBEDDING_BASE_URL:-}"
+          api_key:  "${EMBEDDING_API_KEY:-}"
+          model: "text-embedding-3-small"
+          dimension: 1536
+    - id: "datamate-prod"
+      type: "datamate"
+      enabled: false
+      base_url: "${DATAMATE_URL:-}"
+      api_key:  "${DATAMATE_API_KEY:-}"
+      verify_ssl: false
+      search:
+        top_k: 5
+
+audit:
+  enabled: true
+  path_template: "{tenant_root}/{tenant}/.audit/%Y-%m-%d.log"
+  rotate_bytes: 10485760
+  retention_days: 90
+
+logging:
+  level: "INFO"
+  json: true

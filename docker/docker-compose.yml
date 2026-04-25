@@ -94,11 +94,15 @@ services:
       skip_proxy: "true"
       UMASK: 0022
       AGENTFS_URL: ${AGENTFS_URL:-http://nexent-agentfs:8080}
+      AGENTFS_REQUEST_TIMEOUT: "30"
+      AGENTFS_DEFAULT_TENANT: default
     env_file:
       - .env
     user: root
     depends_on:
       nexent-elasticsearch:
+        condition: service_healthy
+      nexent-agentfs:
         condition: service_healthy
     logging:
       driver: "json-file"
@@ -196,16 +200,38 @@ services:
     entrypoint: ["/bin/bash", "-c", "python backend/northbound_service.py"]
 
   nexent-agentfs:
-    image: agentfs:nexent-latest
+    image: ${AGENTFS_IMAGE:-nexent/agentfs:0.2.0}
     container_name: nexent-agentfs
     restart: unless-stopped
-    volumes:
-      - agentfs_data:/data
     environment:
-      AGENTFS_TENANT_ROOT: /data
-      AGENTFS_KB_BACKEND: fs
+      AGENTFS_CONFIG_PATH: /etc/agentfs/agentfs.yml
+      SUMMARY_MODEL_BASE_URL: ${SUMMARY_MODEL_BASE_URL:-https://api.deepseek.com}
+      SUMMARY_MODEL_API_KEY: ${SUMMARY_MODEL_API_KEY:-}
+      SUMMARY_MODEL_NAME: ${SUMMARY_MODEL_NAME:-deepseek-v4-flash}
+      ES_BASE_URL: ${ES_BASE_URL:-}
+      ES_API_KEY: ${ES_API_KEY:-}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      DATAMATE_URL: ${DATAMATE_URL:-}
+      DATAMATE_API_KEY: ${DATAMATE_API_KEY:-}
+      AGENTFS_ADMIN_TOKEN: ${AGENTFS_ADMIN_TOKEN:-}
+    volumes:
+      - ./config/agentfs.yml:/etc/agentfs/agentfs.yml:ro
+      - agentfs-data:/data/agentfs
+      - agentfs-knowledge:/data/knowledge
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
     networks:
       - nexent
+    security_opt:
+      - no-new-privileges:true
+    user: "1000:1000"
     logging:
       driver: "json-file"
       options:
@@ -351,3 +377,5 @@ networks:
 volumes:
   redis_data:
   agentfs_data:
+  agentfs-data:
+  agentfs-knowledge:
