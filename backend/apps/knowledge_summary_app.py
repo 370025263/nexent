@@ -122,9 +122,12 @@ def get_summary(
         ut = _user_token_for(tenant_id, user_id)
         info = agentfs_service.get_kb_info(
             tenant=tenant_id, user_token=ut, name=index_name)
+        # Frontend (knowledgeBaseService.getSummary) expects the legacy
+        # {status: "success", summary: ...} envelope.
         return JSONResponse(
             status_code=HTTPStatus.OK,
-            content={"summary": info.get("description") or ""},
+            content={"status": "success",
+                     "summary": info.get("description") or ""},
         )
     except FileNotFoundError:
         raise HTTPException(HTTPStatus.NOT_FOUND, "kb not found")

@@ -509,7 +509,12 @@ def list_kb_files(*, tenant: str, user_token: str, name: str,
     except httpx.HTTPError as e:
         raise AgentFSUnavailableError(str(e)) from e
     if r.status_code == 200:
-        return r.json().get("files") or r.json()
+        # AgentFS returns {"entries": [...]} — extract the list so callers
+        # always receive a flat list of dicts.
+        body = r.json()
+        if isinstance(body, dict):
+            return body.get("entries") or body.get("files") or []
+        return body or []
     if r.status_code == 404:
         raise FileNotFoundError(name)
     raise AgentFSUnavailableError(f"GET /kb/{name}/files {r.status_code}: {_err_message(r)}")

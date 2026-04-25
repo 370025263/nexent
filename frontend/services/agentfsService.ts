@@ -9,6 +9,7 @@
 
 import { fetchWithAuth } from "@/lib/auth";
 import log from "@/lib/logger";
+import { ApiError } from "./api";
 
 // @ts-ignore - fetchWithAuth is a drop-in replacement for fetch
 const fetch: typeof fetchWithAuth = fetchWithAuth;
@@ -84,7 +85,9 @@ async function getJson<T>(url: string, params?: Record<string, string>): Promise
   const res = await fetch(fullUrl);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(`AgentFS GET ${fullUrl} → ${res.status}: ${text}`);
+    // Throw ApiError so callers can branch on numeric status (e.g. 404 means
+    // "name available" for KB name-check). Generic Error loses the status.
+    throw new ApiError(res.status, `AgentFS GET ${fullUrl} → ${res.status}: ${text}`);
   }
   return res.json() as Promise<T>;
 }

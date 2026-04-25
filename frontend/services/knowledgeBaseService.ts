@@ -433,7 +433,7 @@ class KnowledgeBaseService {
           name: i.name,
           description: i.description || null,
           source: "nexent",
-          embeddingModel: "agentfs-fs",
+          embeddingModel: "unknown",
           documentCount: i.file_count,
           chunkCount: i.status?.chunks_total ?? 0,
           totalSize: i.total_size_bytes,
@@ -491,8 +491,12 @@ class KnowledgeBaseService {
       await agentfsService.getKbInfo(name);
       return { status: NAME_CHECK_STATUS.EXISTS_IN_TENANT };
     } catch (error: any) {
-      // 404 means available; anything else is a real failure
-      if (error?.status === 404 || /not found/i.test(String(error?.message))) {
+      // 404 means available; anything else is a real failure.
+      // ApiError carries `code` as the HTTP status; older callers may also
+      // surface it as `.status`. Match either.
+      const code = error?.code ?? error?.status;
+      const message = String(error?.message ?? "");
+      if (code === 404 || /\b404\b/.test(message) || /not found/i.test(message)) {
         return { status: NAME_CHECK_STATUS.AVAILABLE };
       }
       log.error("Failed to check knowledge base name:", error);
@@ -516,7 +520,7 @@ class KnowledgeBaseService {
         name: created.name,
         description: created.description || null,
         source: "nexent",
-        embeddingModel: "agentfs-fs",
+        embeddingModel: "unknown",
         documentCount: 0,
         chunkCount: 0,
         createdAt: created.created_at,
