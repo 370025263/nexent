@@ -23,7 +23,7 @@ import consts.exceptions  # noqa: E402
 import consts.const       # noqa: E402
 
 from services import agentfs_service
-from consts.exceptions import AgentFSUnavailableError, AgentFSForbiddenError
+from consts.exceptions import AgentFSUnavailableError, AgentFSForbiddenError, KbExistsError
 
 
 # ---------------------------------------------------------------------------
@@ -48,14 +48,27 @@ def test_create_kb_posts_and_returns(mock_client_cls):
 
 
 @patch("services.agentfs_service.httpx.Client")
-def test_create_kb_conflict_raises_value_error(mock_client_cls):
+def test_create_kb_conflict_raises_kb_exists_error(mock_client_cls):
     mock = MagicMock()
     mock_client_cls.return_value.__enter__.return_value = mock
     mock.post.return_value = MagicMock(
         status_code=409, text="kb exists",
         json=lambda: {"error": "kb exists"})
-    with pytest.raises(ValueError, match="kb exists"):
+    with pytest.raises(KbExistsError, match="kb exists"):
         agentfs_service.create_kb(tenant="t", user_token="ut", name="k")
+
+
+@patch("services.agentfs_service.httpx.Client")
+def test_create_kb_bad_name_raises_plain_value_error(mock_client_cls):
+    mock = MagicMock()
+    mock_client_cls.return_value.__enter__.return_value = mock
+    mock.post.return_value = MagicMock(
+        status_code=400, text="invalid name",
+        json=lambda: {"error": "invalid name"})
+    with pytest.raises(ValueError) as exc_info:
+        agentfs_service.create_kb(tenant="t", user_token="ut", name="bad kb!")
+    # Must be a plain ValueError, NOT a KbExistsError
+    assert not isinstance(exc_info.value, KbExistsError)
 
 
 @patch("services.agentfs_service.httpx.Client")

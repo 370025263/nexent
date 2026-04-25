@@ -30,7 +30,7 @@ import consts.const       # noqa: E402
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from apps.agentfs_app import router
-from consts.exceptions import AgentFSUnavailableError, AgentFSForbiddenError
+from consts.exceptions import AgentFSUnavailableError, AgentFSForbiddenError, KbExistsError
 
 
 @pytest.fixture
@@ -68,10 +68,22 @@ def test_create_kb_route_returns_201(mock_user, mock_ut, mock_svc, client):
 def test_create_kb_conflict_returns_409(mock_user, mock_ut, mock_svc, client):
     mock_user.return_value = ("alice", "default")
     mock_ut.return_value = "ut"
-    mock_svc.create_kb.side_effect = ValueError("kb exists")
+    mock_svc.create_kb.side_effect = KbExistsError("kb exists")
     r = client.post("/agentfs/kb", json={"name": "dup", "backend": "local"},
                     headers={"Authorization": "Bearer fake"})
     assert r.status_code == 409
+
+
+@patch("apps.agentfs_app.agentfs_service")
+@patch("apps.agentfs_app._user_token_for")
+@patch("apps.agentfs_app.get_current_user_id")
+def test_create_kb_bad_name_returns_400(mock_user, mock_ut, mock_svc, client):
+    mock_user.return_value = ("alice", "default")
+    mock_ut.return_value = "ut"
+    mock_svc.create_kb.side_effect = ValueError("invalid name")
+    r = client.post("/agentfs/kb", json={"name": "bad kb!", "backend": "local"},
+                    headers={"Authorization": "Bearer fake"})
+    assert r.status_code == 400
 
 
 # ---------------------------------------------------------------------------

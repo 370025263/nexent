@@ -263,5 +263,9 @@ class AgentFSForbiddenError(Exception):
     """AgentFS refused the operation due to ownership or mode constraints."""
 
 
+class KbExistsError(ValueError):
+    """Raised by agentfs_service.create_kb when AgentFS returns 409 (KB already exists)."""
+
+
 class UnsupportedBackendError(Exception):
     """Knowledge base backend_type is unknown."""

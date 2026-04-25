@@ -17,7 +17,7 @@ from consts.const import (
     AGENTFS_URL, AGENTFS_REQUEST_TIMEOUT, AGENTFS_DEFAULT_TENANT,
 )
 from consts.exceptions import (
-    AgentFSUnavailableError, AgentFSForbiddenError,
+    AgentFSUnavailableError, AgentFSForbiddenError, KbExistsError,
 )
 
 
@@ -75,6 +75,15 @@ def _user_token(tenant: str, user_id: str) -> str:
     tok = r.json()["user_token"]
     _USER_TOKEN_CACHE[(tenant, user_id)] = (tok, now + _USER_TOKEN_TTL)
     return tok
+
+
+def get_user_token(tenant: str, user_id: str) -> str:
+    """Public service-boundary alias for _user_token.
+
+    App-layer code should call this — not the underscore-prefixed
+    private helper — to keep the service API stable.
+    """
+    return _user_token(tenant, user_id)
 
 
 def derive_tokens(*, tenant: str, user_id: str,
@@ -355,7 +364,7 @@ def create_kb(*, tenant: str, user_token: str, name: str,
     if r.status_code == 201:
         return r.json()
     if r.status_code == 409:
-        raise ValueError("kb exists")
+        raise KbExistsError("kb exists")
     if r.status_code == 400:
         raise ValueError(_err_message(r))
     raise AgentFSUnavailableError(f"POST /kb {r.status_code}: {_err_message(r)}")

@@ -20,7 +20,7 @@ import httpx
 from services import agentfs_service
 from utils.auth_utils import get_current_user_id
 from consts.exceptions import (
-    AgentFSUnavailableError, AgentFSForbiddenError, UnauthorizedError,
+    AgentFSUnavailableError, AgentFSForbiddenError, UnauthorizedError, KbExistsError,
 )
 from consts.const import (
     AGENTFS_URL, AGENTFS_REQUEST_TIMEOUT,
@@ -63,7 +63,7 @@ class KbSearchReq(BaseModel):
 
 def _user_token_for(tenant: str, user_id: str) -> str:
     """Retrieve or derive a short-lived user_token for the given tenant/user."""
-    return agentfs_service._user_token(tenant, user_id)
+    return agentfs_service.get_user_token(tenant, user_id)
 
 
 # ---------- workspaces ----------
@@ -324,8 +324,10 @@ def create_kb(req: CreateKbReq, user_tenant: tuple = Depends(require_user)):
             name=req.name, description=req.description,
             backend=req.backend, processing=req.processing, tags=req.tags,
         )
+    except KbExistsError:
+        raise HTTPException(HTTPStatus.CONFLICT, "kb exists")
     except ValueError as e:
-        raise HTTPException(HTTPStatus.CONFLICT, str(e))
+        raise HTTPException(HTTPStatus.BAD_REQUEST, str(e))
     except AgentFSUnavailableError as e:
         raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
     return JSONResponse(status_code=HTTPStatus.CREATED, content=meta)
