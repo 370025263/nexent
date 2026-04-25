@@ -313,3 +313,144 @@ export async function searchKb(
     throw err;
   }
 }
+
+// === N1 KB CRUD endpoints (added 2026-04-25) ============================
+
+export interface KbInfo {
+  name: string;
+  description: string;
+  backend: string;
+  created_at: number;
+  created_by: string;
+  updated_at: number;
+  file_count: number;
+  total_size_bytes: number;
+  tags: string[];
+  processing?: {
+    chunk_size: number;
+    chunk_overlap: number;
+    enable_summary: boolean;
+    enable_outline: boolean;
+  };
+  status?: {
+    status: "pending" | "chunking" | "embedding" | "done" | "error";
+    progress: number;
+    files_total: number;
+    files_done: number;
+    chunks_total: number;
+    chunks_embedded: number;
+    last_updated: number;
+    error: string | null;
+  };
+}
+
+export interface KbStatus {
+  status: string;
+  progress: number;
+  files_total: number;
+  files_done: number;
+  chunks_total: number;
+  chunks_embedded: number;
+  last_updated: number;
+  error: string | null;
+  files: Record<string, {
+    status: string;
+    chunks: number;
+    error: string | null;
+    updated_at: number;
+  }>;
+}
+
+export interface CreateKbRequest {
+  name: string;
+  description?: string;
+  backend?: string;
+  processing?: Record<string, unknown>;
+  tags?: string[];
+}
+
+export async function createKb(req: CreateKbRequest): Promise<KbInfo> {
+  try {
+    return await postJson<KbInfo>(`${BASE}/kb`, req);
+  } catch (err) {
+    log.error("agentfsService.createKb failed:", err);
+    throw err;
+  }
+}
+
+export async function getKbInfo(name: string): Promise<KbInfo> {
+  try {
+    return await getJson<KbInfo>(`${BASE}/kb/${encodeURIComponent(name)}`);
+  } catch (err) {
+    log.error("agentfsService.getKbInfo failed:", err);
+    throw err;
+  }
+}
+
+export async function deleteKb(name: string, force = true): Promise<void> {
+  try {
+    const url = `${BASE}/kb/${encodeURIComponent(name)}?force=${force ? "true" : "false"}`;
+    const res = await fetch(url, { method: "DELETE" });
+    if (res.status !== 204 && !res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`AgentFS DELETE ${url} → ${res.status}: ${text}`);
+    }
+  } catch (err) {
+    log.error("agentfsService.deleteKb failed:", err);
+    throw err;
+  }
+}
+
+export async function syncKb(name: string, force = false): Promise<{
+  enqueued: number;
+  status_path: string;
+}> {
+  try {
+    return await postJson(`${BASE}/kb/sync`, { name, force });
+  } catch (err) {
+    log.error("agentfsService.syncKb failed:", err);
+    throw err;
+  }
+}
+
+export async function getKbStatus(name: string): Promise<KbStatus> {
+  try {
+    return await getJson<KbStatus>(`${BASE}/kb/${encodeURIComponent(name)}/status`);
+  } catch (err) {
+    log.error("agentfsService.getKbStatus failed:", err);
+    throw err;
+  }
+}
+
+export async function reprocessKb(
+  name: string,
+  opts: { path?: string; recursive?: boolean }
+): Promise<{ enqueued: number; status_path: string }> {
+  try {
+    return await postJson(`${BASE}/kb/${encodeURIComponent(name)}/reprocess`, opts);
+  } catch (err) {
+    log.error("agentfsService.reprocessKb failed:", err);
+    throw err;
+  }
+}
+
+export async function uploadKbFile(name: string, file: File): Promise<{
+  uploaded: Array<{ path: string; size: number }>;
+}> {
+  try {
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch(
+      `${BASE}/kb/${encodeURIComponent(name)}/files/upload`,
+      { method: "POST", body: form }
+    );
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`AgentFS POST kb upload → ${res.status}: ${text}`);
+    }
+    return await res.json();
+  } catch (err) {
+    log.error("agentfsService.uploadKbFile failed:", err);
+    throw err;
+  }
+}
