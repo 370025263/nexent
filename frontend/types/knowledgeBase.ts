@@ -18,6 +18,8 @@ export interface KnowledgeBase {
   createdAt: any;
   // Last update time of the knowledge base/index (may fall back to createdAt)
   updatedAt?: any;
+  // Synthetic constant "agentfs-fs" for AgentFS-backed KBs.
+  // Legacy field kept so that UI components that read embeddingModel compile.
   embeddingModel: string;
   knowledge_sources?: string;
   ingroup_permission?: string;
@@ -33,17 +35,24 @@ export interface KnowledgeBase {
   tokenNum: number;
   source: string;
   tenant_id?: string;
+  // AgentFS-native fields (added 2026-04-25)
+  totalSize?: number;
+  createdBy?: string;
+  updateTime?: number;
+  tags?: string[];
 }
 
 // Create knowledge base parameter type
+// Post-AgentFS migration: embeddingModel and group fields are ignored by the backend.
+// They are kept optional for backward-compat with any call sites that still pass them.
 export interface KnowledgeBaseCreateParams {
   name: string;
-  description: string;
+  description?: string;
   source?: string;
-  embeddingModel?: string;
-  // Group permission and user groups for new knowledge bases
+  embeddingModel?: string;   // ignored — AgentFS decides embedding via config
   ingroup_permission?: string;
   group_ids?: number[];
+  tags?: string[];
 }
 
 // Document type

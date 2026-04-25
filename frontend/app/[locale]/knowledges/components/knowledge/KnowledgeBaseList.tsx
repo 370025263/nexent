@@ -408,23 +408,9 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
             </Select>
           )}
 
-          {availableModels.length > 0 && (
-            <Select
-              mode="multiple"
-              placeholder={t("knowledgeBase.filter.model.placeholder")}
-              value={effectiveSelectedModels}
-              onChange={handleModelsChange}
-              style={{ minWidth: 180 }}
-              allowClear
-              maxTagCount={2}
-            >
-              {availableModels.map((model) => (
-                <Select.Option key={model} value={model}>
-                  {getModelDisplayName(model)}
-                </Select.Option>
-              ))}
-            </Select>
-          )}
+          {/* Embedding-model filter hidden post-AgentFS migration —
+              all KBs share a single backend; the selector was dead.
+              Follow-up: remove state vars in a later cleanup pass. */}
         </div>
       </div>
 
