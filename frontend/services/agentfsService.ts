@@ -28,13 +28,14 @@ export interface Workspace {
 
 export interface FileEntry {
   name: string;
+  path: string;          // virtual path of this entry (e.g. /knowledge/my-kb/doc.pdf)
   is_dir: boolean;
   size: number;
   mtime: number;
-  owner_user_id: string;
-  shared_with: string[];
-  last_modifier_user_id: string | null;
-  last_modified_at: number | null;
+  owner_user_id?: string;
+  shared_with?: string[];
+  last_modifier_user_id?: string | null;
+  last_modified_at?: number | null;
 }
 
 export interface FileMeta {
