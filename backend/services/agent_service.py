@@ -112,37 +112,40 @@ def _build_agent_env(*, user_id: str, agent_id: str,
                      tenant: str) -> dict:
     """Build AgentFS environment variables to inject into the agent runtime.
 
-    The token whitelist is now strictly the active workspace prefix plus
-    any explicit grants the user already holds. The previous '/workspaces'
-    umbrella entry is removed (see acl.py rejection rule).
+    Every agent receives a baseline whitelist of (/knowledge:read,
+    /skill:read) so KB-only / skill-only agents work without any workspace
+    context. Workspace write access is layered on top when the chat
+    request supplies a workspace_id, or when the agent config declares an
+    explicit workspace block.
     """
-    env: dict = {}
+    # Baseline tenant-shared read paths every agent always gets.
+    paths: list[dict] = [
+        {"path": "/knowledge", "mode": "read"},
+        {"path": "/skill", "mode": "read"},
+    ]
+
     ws = getattr(agent_config, "workspace", None)
-    paths: list[dict] = []
     if ws is None or getattr(ws, "required", False) is False:
-        # Phase 1 ergonomic: chat request carries workspace_id, default to
-        # write on that specific workspace path. No umbrella.
-        if not workspace_id:
-            return env
-        paths.append({
-            "path": f"/workspaces/{user_id}/{workspace_id}",
-            "mode": "write",
-        })
-        paths.append({"path": "/knowledge", "mode": "read"})
-        paths.append({"path": "/skill", "mode": "read"})
-        # Add read access to all other workspaces owned by this user (Plan A).
-        try:
-            all_ws = agentfs_service.list_workspaces_for_user(
-                tenant=tenant, user_id=user_id)
-            for entry in all_ws:
-                ws_name = entry.get("name", "")
-                if ws_name and ws_name != workspace_id:
-                    paths.append({
-                        "path": f"/workspaces/{user_id}/{ws_name}",
-                        "mode": "read",
-                    })
-        except Exception:
-            pass  # Non-critical; agent still gets active workspace access
+        # Phase 1 ergonomic: when the chat request carries a workspace_id,
+        # default to write on that workspace plus read access to the
+        # caller's other workspaces (Plan A).
+        if workspace_id:
+            paths.append({
+                "path": f"/workspaces/{user_id}/{workspace_id}",
+                "mode": "write",
+            })
+            try:
+                all_ws = agentfs_service.list_workspaces_for_user(
+                    tenant=tenant, user_id=user_id)
+                for entry in all_ws:
+                    ws_name = entry.get("name", "")
+                    if ws_name and ws_name != workspace_id:
+                        paths.append({
+                            "path": f"/workspaces/{user_id}/{ws_name}",
+                            "mode": "read",
+                        })
+            except Exception:
+                pass  # Non-critical; agent still gets active workspace access
     else:
         for p in ws.paths:
             if hasattr(p, "model_dump"):
@@ -173,10 +176,11 @@ def _build_agent_env(*, user_id: str, agent_id: str,
         paths=paths,
         expires_in=3600,
     )
-    env["AGENTFS_URL"] = AGENTFS_URL
-    env["AGENTFS_TENANT"] = tenant
-    env["AGENTFS_TOKEN"] = f"{ut}:{at}"
-    return env
+    return {
+        "AGENTFS_URL": AGENTFS_URL,
+        "AGENTFS_TENANT": tenant,
+        "AGENTFS_TOKEN": f"{ut}:{at}",
+    }
 
 
 # -------------------------------------------------------------

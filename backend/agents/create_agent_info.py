@@ -743,14 +743,16 @@ async def create_agent_run_info(
             # Fallback to string format if record not found
             mcp_host.append(url)
 
-    # Derive AgentFS runtime env (injected only if the agent config declares
-    # a workspace block). See services.agent_service._build_agent_env and spec
-    # Section 4.3. Imported locally to avoid circular imports at module load.
+    # Derive AgentFS runtime env. Always populated now: every agent gets at
+    # least a baseline (/knowledge:read, /skill:read) token so KB-only agents
+    # work without a workspace context. See services.agent_service.
+    # _build_agent_env and spec Section 4.3. Imported locally to avoid
+    # circular imports at module load.
     from services.agent_service import _build_agent_env
     runtime_env = _build_agent_env(
         user_id=user_id, agent_id=agent_id, workspace_id=workspace_id,
         agent_config=agent_config, tenant=tenant_id,
-    ) or None
+    )
 
     agent_run_info = AgentRunInfo(
         query=final_query,

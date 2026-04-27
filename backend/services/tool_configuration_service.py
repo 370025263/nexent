@@ -727,6 +727,29 @@ def _validate_local_tool(
                 'storage_client': minio_client
             }
             tool_instance = tool_class(**params)
+        elif tool_name.startswith("agentfs_"):
+            if not tenant_id or not user_id:
+                raise ToolExecutionException(
+                    f"Tenant ID and User ID are required for {tool_name} validation")
+            from services import agentfs_service as _afs
+            from consts.const import AGENTFS_URL as _afs_url
+            # Read-only token covering KB + workspaces; mirrors
+            # services.agent_service._build_agent_env minus per-agent ACL.
+            ut, at = _afs.derive_tokens(
+                tenant=tenant_id, user_id=user_id,
+                paths=[
+                    {"path": "/knowledge", "mode": "read"},
+                    {"path": "/workspaces", "mode": "read"},
+                ],
+                expires_in=300,
+            )
+            params = {
+                **instantiation_params,
+                "agentfs_url": _afs_url,
+                "agentfs_tenant": tenant_id,
+                "agentfs_token": f"{ut}:{at}",
+            }
+            tool_instance = tool_class(**params)
         elif tool_name == "analyze_text_file":
             if not tenant_id or not user_id:
                 raise ToolExecutionException(
