@@ -350,3 +350,16 @@ AGENTFS_REQUEST_TIMEOUT = float(os.getenv("AGENTFS_REQUEST_TIMEOUT", "30"))
 AGENTFS_DEFAULT_TENANT = os.getenv("AGENTFS_DEFAULT_TENANT", "default")
 AGENTFS_API_KEY = os.getenv("AGENTFS_API_KEY", "")
 AGENTFS_ADMIN_TOKEN = os.getenv("AGENTFS_ADMIN_TOKEN", "")
+
+# Demo-grade LLM for KB auto-summary. OpenAI-compatible endpoint.
+KB_SUMMARY_LLM_BASE_URL = os.getenv(
+    "KB_SUMMARY_LLM_BASE_URL", "https://api.deepseek.com")
+KB_SUMMARY_LLM_API_KEY = os.getenv("KB_SUMMARY_LLM_API_KEY", "")
+KB_SUMMARY_LLM_MODEL = os.getenv(
+    "KB_SUMMARY_LLM_MODEL", "deepseek-v4-flash")
+KB_SUMMARY_LLM_MAX_INPUT_CHARS = int(
+    os.getenv("KB_SUMMARY_LLM_MAX_INPUT_CHARS", "6000"))
+KB_SUMMARY_LLM_MAX_OUTPUT_TOKENS = int(
+    os.getenv("KB_SUMMARY_LLM_MAX_OUTPUT_TOKENS", "512"))
+KB_SUMMARY_LLM_TIMEOUT_SECONDS = float(
+    os.getenv("KB_SUMMARY_LLM_TIMEOUT_SECONDS", "60"))

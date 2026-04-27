@@ -508,6 +508,8 @@ const DocumentChunk: React.FC<DocumentChunkProps> = ({
           {
             content: values.content,
             filename: values.filename?.trim() || undefined,
+            path_or_url:
+              editingChunk.path_or_url || activeDocumentKey || undefined,
           }
         );
         message.success(t("document.chunk.success.update"));
@@ -556,7 +558,11 @@ const DocumentChunk: React.FC<DocumentChunkProps> = ({
       danger: true,
       onOk: async () => {
         try {
-          await knowledgeBaseService.deleteChunk(knowledgeBaseName, chunk.id);
+          await knowledgeBaseService.deleteChunk(
+            knowledgeBaseName,
+            chunk.id,
+            chunk.path_or_url || activeDocumentKey
+          );
           message.success(t("document.chunk.success.delete"));
           forceCloseTooltips();
           // Update chunk count immediately for better UX

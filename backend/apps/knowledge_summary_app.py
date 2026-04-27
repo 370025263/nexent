@@ -8,7 +8,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from consts.const import AGENTFS_DEFAULT_TENANT
 from consts.model import ChangeSummaryRequest
 from services import agentfs_service
-from services.agentfs_service import AgentFSUnavailableError
+from services.agentfs_service import AgentFSUnavailableError, AgentFSForbiddenError
+from services.kb_summary_service import KBSummaryError, stream_auto_summary
 from utils.auth_utils import get_current_user_id, get_current_user_info
 
 router = APIRouter(prefix="/summary")
@@ -31,42 +32,47 @@ async def auto_summary(
             None, description="Legacy parameter, ignored by AgentFS"),
         authorization: Optional[str] = Header(None)
 ):
-    """Trigger AgentFS to regenerate per-file summaries for the KB.
+    """Stream a freshly-generated KB summary back via SSE and persist it.
 
-    AgentFS auto-generates summaries during ingestion. This endpoint
-    reprocesses the entire KB so summaries reflect the latest content.
+    The previous behaviour only re-enqueued AgentFS ingestion (which
+    rebuilds per-file summaries on disk but never returns text). This
+    endpoint now reads the per-file artefacts AgentFS already produces,
+    feeds them to the configured LLM, streams the response, and writes
+    the final summary back as the KB description.
     """
-    try:
-        user_id, tenant_id, _ = get_current_user_info(
-            authorization, http_request)
-        tenant_id = tenant_id or AGENTFS_DEFAULT_TENANT
-        result = agentfs_service.reprocess_kb_file(
-            tenant=tenant_id, user_id=user_id, name=index_name,
-            recursive=True,
-        )
-        return StreamingResponse(
-            iter([
-                ("data: {\"status\": \"accepted\", "
-                 f"\"enqueued\": {result.get('enqueued', 0)}}}\n\n"),
-                "data: {\"status\": \"done\"}\n\n",
-            ]),
-            media_type="text/event-stream",
-        )
-    except FileNotFoundError:
-        raise HTTPException(HTTPStatus.NOT_FOUND, "kb not found")
-    except AgentFSUnavailableError as e:
-        raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
-    except Exception as e:
-        logger.error(
-            f"Knowledge base summary generation failed: {e}", exc_info=True)
-        return StreamingResponse(
-            iter([
-                "data: {\"status\": \"error\", "
-                "\"message\": \"Knowledge base summary generation failed.\"}\n\n",
-            ]),
-            media_type="text/event-stream",
-            status_code=500,
-        )
+    user_id, tenant_id, _ = get_current_user_info(
+        authorization, http_request)
+    tenant_id = tenant_id or AGENTFS_DEFAULT_TENANT
+
+    def _generator():
+        import json as _json
+        try:
+            yield from stream_auto_summary(
+                tenant=tenant_id, user_id=user_id, name=index_name,
+            )
+        except KBSummaryError as exc:
+            yield "data: " + _json.dumps(
+                {"status": "error", "message": str(exc)},
+                ensure_ascii=False,
+            ) + "\n\n"
+        except (FileNotFoundError, AgentFSUnavailableError,
+                AgentFSForbiddenError) as exc:
+            yield "data: " + _json.dumps(
+                {"status": "error", "message": str(exc)},
+                ensure_ascii=False,
+            ) + "\n\n"
+        except Exception as exc:  # pragma: no cover
+            logger.error(
+                "Knowledge base summary generation failed: %s",
+                exc, exc_info=True,
+            )
+            yield "data: " + _json.dumps(
+                {"status": "error",
+                 "message": "Knowledge base summary generation failed."},
+                ensure_ascii=False,
+            ) + "\n\n"
+
+    return StreamingResponse(_generator(), media_type="text/event-stream")
 
 
 @router.post("/{index_name}/summary")
@@ -78,33 +84,28 @@ def change_summary(
             None, description="knowledge base summary"),
         authorization: Optional[str] = Header(None)
 ):
-    """Set the user-curated summary for a KB.
-
-    AgentFS does not yet expose a PATCH /kb/{name} endpoint for
-    description editing; this endpoint accepts the request and logs it
-    so the frontend keeps working without errors. Persistence is a
-    documented follow-up.
-    """
+    """Persist a user-curated summary as the KB description."""
+    user_id, tenant_id, _ = get_current_user_info(
+        authorization, http_request)
+    tenant_id = tenant_id or AGENTFS_DEFAULT_TENANT
+    summary_result = (change_summary_request.summary_result
+                      if change_summary_request else "")
     try:
-        user_id, tenant_id, _ = get_current_user_info(
-            authorization, http_request)
-        summary_result = (change_summary_request.summary_result
-                          if change_summary_request else "")
-        logger.warning(
-            "change_summary is a stub pending AgentFS PATCH /kb/{name}; "
-            "user=%s tenant=%s kb=%s len(summary)=%d",
-            user_id, tenant_id, index_name, len(summary_result),
+        agentfs_service.update_kb_description(
+            tenant=tenant_id, user_id=user_id, name=index_name,
+            description=summary_result,
         )
-        return JSONResponse(
-            status_code=HTTPStatus.OK,
-            content={"status": "accepted",
-                     "message": ("Summary update accepted; AgentFS-side "
-                                 "persistence pending follow-up.")},
-        )
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Knowledge base summary update failed: {str(e)}")
+    except FileNotFoundError:
+        raise HTTPException(HTTPStatus.NOT_FOUND, "kb not found")
+    except AgentFSForbiddenError:
+        raise HTTPException(HTTPStatus.FORBIDDEN, "denied")
+    except AgentFSUnavailableError as e:
+        raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+    return JSONResponse(
+        status_code=HTTPStatus.OK,
+        content={"status": "success",
+                 "message": "Summary updated."},
+    )
 
 
 @router.get("/{index_name}/summary")

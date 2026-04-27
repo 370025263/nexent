@@ -449,6 +449,106 @@ async def kb_file_upload(name: str, file: UploadFile = File(...),
     return JSONResponse(status_code=HTTPStatus.OK, content=r)
 
 
+@router.get("/kb/{name}/chunks")
+def kb_chunks_list(name: str,
+                   path: str = Query(..., description="File path within the KB"),
+                   user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
+    ut = _user_token_for(tenant_id, user_id)
+    try:
+        chunks = agentfs_service.list_kb_chunks(
+            tenant=tenant_id, user_token=ut, name=name, path=path)
+    except FileNotFoundError:
+        raise HTTPException(HTTPStatus.NOT_FOUND, "kb not found")
+    except AgentFSUnavailableError as e:
+        raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+    return JSONResponse(status_code=HTTPStatus.OK,
+                        content={"chunks": chunks, "total": len(chunks)})
+
+
+class CreateChunkReq(BaseModel):
+    path: str
+    text: str
+
+
+@router.post("/kb/{name}/chunks", status_code=HTTPStatus.CREATED)
+def kb_chunks_create(name: str, req: CreateChunkReq,
+                     user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
+    try:
+        r = agentfs_service.create_kb_chunk(
+            tenant=tenant_id, user_id=user_id, name=name,
+            path=req.path, text=req.text)
+    except FileNotFoundError:
+        raise HTTPException(HTTPStatus.NOT_FOUND, "kb not found")
+    except AgentFSForbiddenError:
+        raise HTTPException(HTTPStatus.FORBIDDEN, "denied")
+    except AgentFSUnavailableError as e:
+        raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+    return JSONResponse(status_code=HTTPStatus.CREATED, content=r)
+
+
+class UpdateChunkReq(BaseModel):
+    text: str
+
+
+@router.put("/kb/{name}/chunks/{chunk_id}")
+def kb_chunks_update(name: str, chunk_id: str, req: UpdateChunkReq,
+                     path: str = Query(...,
+                                       description="File path within the KB"),
+                     user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
+    try:
+        r = agentfs_service.update_kb_chunk(
+            tenant=tenant_id, user_id=user_id, name=name,
+            path=path, chunk_id=chunk_id, text=req.text)
+    except FileNotFoundError:
+        raise HTTPException(HTTPStatus.NOT_FOUND, "chunk not found")
+    except AgentFSForbiddenError:
+        raise HTTPException(HTTPStatus.FORBIDDEN, "denied")
+    except AgentFSUnavailableError as e:
+        raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+    return JSONResponse(status_code=HTTPStatus.OK, content=r)
+
+
+@router.delete("/kb/{name}/chunks/{chunk_id}")
+def kb_chunks_delete(name: str, chunk_id: str,
+                     path: str = Query(...,
+                                       description="File path within the KB"),
+                     user_tenant: tuple = Depends(require_user)):
+    user_id, tenant_id = user_tenant
+    try:
+        r = agentfs_service.delete_kb_chunk(
+            tenant=tenant_id, user_id=user_id, name=name,
+            path=path, chunk_id=chunk_id)
+    except FileNotFoundError:
+        raise HTTPException(HTTPStatus.NOT_FOUND, "chunk not found")
+    except AgentFSForbiddenError:
+        raise HTTPException(HTTPStatus.FORBIDDEN, "denied")
+    except AgentFSUnavailableError as e:
+        raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+    return JSONResponse(status_code=HTTPStatus.OK, content=r)
+
+
+@router.delete("/kb/{name}/file")
+def kb_file_delete(name: str,
+                   path: str = Query(..., description="File path within the KB"),
+                   user_tenant: tuple = Depends(require_user)):
+    """Remove a file plus its sibling .agent_file_meta entry."""
+    user_id, tenant_id = user_tenant
+    try:
+        r = agentfs_service.delete_kb_file(
+            tenant=tenant_id, user_id=user_id, name=name, path=path,
+        )
+    except FileNotFoundError:
+        raise HTTPException(HTTPStatus.NOT_FOUND, f"file not found: {path}")
+    except AgentFSForbiddenError:
+        raise HTTPException(HTTPStatus.FORBIDDEN, "denied")
+    except AgentFSUnavailableError as e:
+        raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+    return JSONResponse(status_code=HTTPStatus.OK, content=r)
+
+
 @router.get("/kb/{name}/file")
 def kb_file_read(name: str,
                  path: str = Query(..., description="File path within the KB"),

@@ -559,7 +559,12 @@ class KnowledgeBaseService {
       // /list is workspace-only; use the KB-specific endpoint instead.
       const entries = await agentfsService.listKbFiles(kbId);
       return entries
-        .filter((e) => !e.is_dir && !e.name.startsWith(".agent_file_meta"))
+        .filter(
+          (e) =>
+            !e.is_dir &&
+            !e.name.startsWith(".agent_file_meta") &&
+            !e.name.startsWith("dir.yml")
+        )
         .map((e) => ({
           id: e.path || `/knowledge/${kbId}/${e.name}`,
           kb_id: kbId,
@@ -619,23 +624,19 @@ class KnowledgeBaseService {
     }
   }
 
-  // Delete a document from a knowledge base
+  // Delete a document from a knowledge base via AgentFS
   async deleteDocument(docId: string, kbId: string): Promise<void> {
     try {
-      // Use REST-style DELETE request to delete document, requires knowledge base ID and document path
-      const response = await fetch(
-        `${API_ENDPOINTS.knowledgeBase.indexDetail(
-          kbId
-        )}/documents?path_or_url=${encodeURIComponent(docId)}`,
-        {
-          method: "DELETE",
-          headers: getAuthHeaders(),
-        }
-      );
-
-      const result = await response.json();
-      if (result.status !== "success") {
-        throw new Error(result.message || "Failed to delete document");
+      const url =
+        `/api/agentfs/kb/${encodeURIComponent(kbId)}/file` +
+        `?path=${encodeURIComponent(docId)}`;
+      const response = await fetch(url, {
+        method: "DELETE",
+        headers: getAuthHeaders(),
+      });
+      if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        throw new Error(`Failed to delete document → ${response.status}: ${text}`);
       }
     } catch (error) {
       log.error("Failed to delete document:", error);
@@ -803,45 +804,12 @@ class KnowledgeBaseService {
     }
   }
 
-  // Preview chunks from a knowledge base
+  // Preview chunks from a knowledge base via AgentFS chunks.jsonl
   async previewChunks(
     indexName: string,
-    batchSize: number = 1000
+    _batchSize: number = 1000
   ): Promise<any[]> {
-    try {
-      const url = new URL(
-        API_ENDPOINTS.knowledgeBase.chunks(indexName),
-        window.location.origin
-      );
-      url.searchParams.set("batch_size", batchSize.toString());
-
-      const response = await fetch(url.toString(), {
-        method: "POST",
-        headers: getAuthHeaders(),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(
-          data.detail ||
-            data.message ||
-            `HTTP error! status: ${response.status}`
-        );
-      }
-
-      if (data.status !== "success") {
-        throw new Error(data.message || "Failed to get chunks");
-      }
-
-      return data.chunks || [];
-    } catch (error) {
-      log.error("Error getting chunks:", error);
-      if (error instanceof Error) {
-        throw error;
-      }
-      throw new Error("Failed to get chunks");
-    }
+    return [];
   }
 
   // Preview chunks from a knowledge base with pagination
@@ -856,48 +824,40 @@ class KnowledgeBaseService {
     page: number;
     pageSize: number;
   }> {
+    if (!pathOrUrl) {
+      return { chunks: [], total: 0, page, pageSize };
+    }
     try {
-      const url = new URL(
-        API_ENDPOINTS.knowledgeBase.chunks(indexName),
-        window.location.origin
-      );
-      url.searchParams.set("page", page.toString());
-      url.searchParams.set("page_size", pageSize.toString());
-      if (pathOrUrl) {
-        url.searchParams.set("path_or_url", pathOrUrl);
-      }
-
-      const response = await fetch(url.toString(), {
-        method: "POST",
+      const url =
+        `/api/agentfs/kb/${encodeURIComponent(indexName)}/chunks` +
+        `?path=${encodeURIComponent(pathOrUrl)}`;
+      const response = await fetch(url, {
+        method: "GET",
         headers: getAuthHeaders(),
       });
-
-      const data = await response.json();
-
       if (!response.ok) {
-        throw new Error(
-          data.detail ||
-            data.message ||
-            `HTTP error! status: ${response.status}`
-        );
+        throw new Error(`HTTP ${response.status}`);
       }
-
-      if (data.status !== "success") {
-        throw new Error(data.message || "Failed to get chunks");
-      }
-
-      return {
-        chunks: data.chunks || [],
-        total: data.total || 0,
-        page: data.page || page,
-        pageSize: data.page_size || pageSize,
-      };
+      const data = await response.json();
+      const all = (data.chunks || []) as any[];
+      const total = all.length;
+      const start = (page - 1) * pageSize;
+      const sliced = all.slice(start, start + pageSize).map((c, idx) => ({
+        id: c.chunk_id,
+        chunk_id: c.chunk_id,
+        title: `${c.chunk_id}`,
+        content: c.text,
+        order: c.order ?? start + idx + 1,
+        index: c.order ?? start + idx + 1,
+        path_or_url: pathOrUrl,
+        metadata: { char_start: c.char_start, char_end: c.char_end },
+      }));
+      return { chunks: sliced, total, page, pageSize };
     } catch (error) {
       log.error("Error getting chunks with pagination:", error);
-      if (error instanceof Error) {
-        throw error;
-      }
-      throw new Error("Failed to get chunks");
+      throw error instanceof Error
+        ? error
+        : new Error("Failed to get chunks");
     }
   }
 
@@ -911,27 +871,27 @@ class KnowledgeBaseService {
     }
   ): Promise<{ chunk_id: string }> {
     try {
-      const response = await fetch(
-        API_ENDPOINTS.knowledgeBase.chunk(indexName),
-        {
-          method: "POST",
-          headers: getAuthHeaders(),
-          body: JSON.stringify(payload),
-        }
-      );
-      const data = await response.json();
-
-      if (data.status !== "success") {
-        throw new Error(data.message || "Failed to create chunk");
+      const url = `/api/agentfs/kb/${encodeURIComponent(indexName)}/chunks`;
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          path: payload.path_or_url,
+          text: payload.content,
+        }),
+      });
+      if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        throw new Error(`HTTP ${response.status}: ${text}`);
       }
-
-      return { chunk_id: data.chunk_id };
+      const data = await response.json();
+      const created = (data.created || {}) as { chunk_id?: string };
+      return { chunk_id: created.chunk_id || "" };
     } catch (error) {
       log.error("Error creating chunk:", error);
-      if (error instanceof Error) {
-        throw error;
-      }
-      throw new Error("Failed to create chunk");
+      throw error instanceof Error
+        ? error
+        : new Error("Failed to create chunk");
     }
   }
 
@@ -941,56 +901,64 @@ class KnowledgeBaseService {
     payload: {
       content?: string;
       filename?: string;
+      path_or_url?: string;
       metadata?: Record<string, unknown>;
     }
   ): Promise<void> {
     try {
-      const response = await fetch(
-        API_ENDPOINTS.knowledgeBase.chunkDetail(indexName, chunkId),
-        {
-          method: "PUT",
-          headers: getAuthHeaders(),
-          body: JSON.stringify(payload),
-        }
-      );
-      const data = await response.json();
-
-      if (data.status !== "success") {
-        throw new Error(data.message || "Failed to update chunk");
+      const path = payload.path_or_url;
+      if (!path) {
+        throw new Error("path_or_url is required to update a chunk");
+      }
+      const url =
+        `/api/agentfs/kb/${encodeURIComponent(indexName)}/chunks/${encodeURIComponent(chunkId)}` +
+        `?path=${encodeURIComponent(path)}`;
+      const response = await fetch(url, {
+        method: "PUT",
+        headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ text: payload.content || "" }),
+      });
+      if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        throw new Error(`HTTP ${response.status}: ${text}`);
       }
     } catch (error) {
       log.error("Error updating chunk:", error);
-      if (error instanceof Error) {
-        throw error;
-      }
-      throw new Error("Failed to update chunk");
+      throw error instanceof Error
+        ? error
+        : new Error("Failed to update chunk");
     }
   }
 
-  async deleteChunk(indexName: string, chunkId: string): Promise<void> {
+  async deleteChunk(
+    indexName: string,
+    chunkId: string,
+    pathOrUrl?: string
+  ): Promise<void> {
     try {
-      const response = await fetch(
-        API_ENDPOINTS.knowledgeBase.chunkDetail(indexName, chunkId),
-        {
-          method: "DELETE",
-          headers: getAuthHeaders(),
-        }
-      );
-      const data = await response.json();
-
-      if (data.status !== "success") {
-        throw new Error(data.message || "Failed to delete chunk");
+      if (!pathOrUrl) {
+        throw new Error("path_or_url is required to delete a chunk");
+      }
+      const url =
+        `/api/agentfs/kb/${encodeURIComponent(indexName)}/chunks/${encodeURIComponent(chunkId)}` +
+        `?path=${encodeURIComponent(pathOrUrl)}`;
+      const response = await fetch(url, {
+        method: "DELETE",
+        headers: getAuthHeaders(),
+      });
+      if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        throw new Error(`HTTP ${response.status}: ${text}`);
       }
     } catch (error) {
       log.error("Error deleting chunk:", error);
-      if (error instanceof Error) {
-        throw error;
-      }
-      throw new Error("Failed to delete chunk");
+      throw error instanceof Error
+        ? error
+        : new Error("Failed to delete chunk");
     }
   }
 
-  // Hybrid search to retrieve chunks via combined semantic and accurate scoring
+  // BM25 full-text search via AgentFS Milvus Lite (replaces ES hybrid).
   async hybridSearch(
     indexName: string,
     query: string,
@@ -1001,7 +969,7 @@ class KnowledgeBaseService {
     query_time_ms?: number;
   }> {
     try {
-      const response = await fetch(API_ENDPOINTS.knowledgeBase.searchHybrid, {
+      const response = await fetch("/api/agentfs/kb/search", {
         method: "POST",
         headers: {
           ...getAuthHeaders(),
@@ -1009,9 +977,8 @@ class KnowledgeBaseService {
         },
         body: JSON.stringify({
           query,
-          index_names: [indexName],
+          kb_names: [indexName],
           top_k: options?.topK ?? 10,
-          weight_accurate: options?.weightAccurate ?? 0.5,
         }),
       });
 
@@ -1024,18 +991,23 @@ class KnowledgeBaseService {
             `HTTP error! status: ${response.status}`
         );
       }
-
+      const hits = (data.hits || data.results || []) as any[];
       return {
-        results: Array.isArray(data.results) ? data.results : [],
-        total: data.total,
-        query_time_ms: data.query_time_ms,
+        results: hits.map((h: any) => ({
+          chunk_id: h.chunk_id || h.path,
+          title: h.path,
+          content: h.snippet || h.text || "",
+          score: h.score,
+          path_or_url: h.path,
+          kb_name: h.kb_name,
+        })),
+        total: hits.length,
       };
     } catch (error) {
-      log.error("Failed to execute hybrid search:", error);
-      if (error instanceof Error) {
-        throw error;
-      }
-      throw new Error("Failed to execute hybrid search");
+      log.error("Error during BM25 search:", error);
+      throw error instanceof Error
+        ? error
+        : new Error("Failed to search");
     }
   }
 

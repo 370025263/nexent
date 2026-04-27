@@ -520,6 +520,153 @@ def list_kb_files(*, tenant: str, user_token: str, name: str,
     raise AgentFSUnavailableError(f"GET /kb/{name}/files {r.status_code}: {_err_message(r)}")
 
 
+def list_kb_chunks(*, tenant: str, user_token: str, name: str,
+                   path: str) -> list[dict]:
+    """List chunks for a single file via AgentFS GET /kb/{n}/chunks."""
+    from urllib.parse import quote
+    qs = quote(path, safe="")
+    try:
+        with _client() as c:
+            r = c.get(f"/kb/{name}/chunks?path={qs}",
+                      headers=_headers(tenant, user_token=user_token))
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 200:
+        body = r.json()
+        return body.get("chunks") or []
+    if r.status_code == 404:
+        raise FileNotFoundError(name)
+    raise AgentFSUnavailableError(
+        f"GET /kb/{name}/chunks {r.status_code}: {_err_message(r)}")
+
+
+def create_kb_chunk(*, tenant: str, user_id: str, name: str,
+                    path: str, text: str) -> dict:
+    ut, agent = derive_tokens(
+        tenant=tenant, user_id=user_id,
+        paths=[{"path": f"/knowledge/{name}", "mode": "write"}],
+        expires_in=60,
+    )
+    try:
+        with _client() as c:
+            r = c.post(f"/kb/{name}/chunks",
+                       headers=_headers(tenant, user_token=ut, agent_token=agent),
+                       json={"path": path, "text": text})
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code in (200, 201):
+        return r.json() if r.text else {"created": True}
+    if r.status_code == 404:
+        raise FileNotFoundError(name)
+    if r.status_code == 403:
+        raise AgentFSForbiddenError("denied")
+    raise AgentFSUnavailableError(
+        f"POST /kb/{name}/chunks {r.status_code}: {_err_message(r)}")
+
+
+def update_kb_chunk(*, tenant: str, user_id: str, name: str,
+                    path: str, chunk_id: str, text: str) -> dict:
+    from urllib.parse import quote
+    ut, agent = derive_tokens(
+        tenant=tenant, user_id=user_id,
+        paths=[{"path": f"/knowledge/{name}", "mode": "write"}],
+        expires_in=60,
+    )
+    qs = quote(path, safe="")
+    try:
+        with _client() as c:
+            r = c.put(f"/kb/{name}/chunks/{chunk_id}?path={qs}",
+                      headers=_headers(tenant, user_token=ut, agent_token=agent),
+                      json={"text": text})
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 200:
+        return r.json() if r.text else {"updated": chunk_id}
+    if r.status_code == 404:
+        raise FileNotFoundError(chunk_id)
+    if r.status_code == 403:
+        raise AgentFSForbiddenError("denied")
+    raise AgentFSUnavailableError(
+        f"PUT /kb/{name}/chunks/{chunk_id} {r.status_code}: {_err_message(r)}")
+
+
+def delete_kb_chunk(*, tenant: str, user_id: str, name: str,
+                    path: str, chunk_id: str) -> dict:
+    from urllib.parse import quote
+    ut, agent = derive_tokens(
+        tenant=tenant, user_id=user_id,
+        paths=[{"path": f"/knowledge/{name}", "mode": "write"}],
+        expires_in=60,
+    )
+    qs = quote(path, safe="")
+    try:
+        with _client() as c:
+            r = c.delete(f"/kb/{name}/chunks/{chunk_id}?path={qs}",
+                         headers=_headers(tenant, user_token=ut, agent_token=agent))
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 200:
+        return r.json() if r.text else {"deleted": chunk_id}
+    if r.status_code == 404:
+        raise FileNotFoundError(chunk_id)
+    if r.status_code == 403:
+        raise AgentFSForbiddenError("denied")
+    raise AgentFSUnavailableError(
+        f"DELETE /kb/{name}/chunks/{chunk_id} {r.status_code}: {_err_message(r)}")
+
+
+def update_kb_description(*, tenant: str, user_id: str, name: str,
+                          description: str) -> dict:
+    """Overwrite dir.yml.description for a KB (used by auto-summary)."""
+    ut, agent = derive_tokens(
+        tenant=tenant, user_id=user_id,
+        paths=[{"path": f"/knowledge/{name}", "mode": "write"}],
+        expires_in=60,
+    )
+    try:
+        with _client() as c:
+            r = c.post(f"/kb/{name}/description",
+                       headers=_headers(tenant, user_token=ut,
+                                        agent_token=agent),
+                       json={"description": description})
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 200:
+        return r.json() if r.text else {"updated": True}
+    if r.status_code == 404:
+        raise FileNotFoundError(name)
+    if r.status_code == 403:
+        raise AgentFSForbiddenError("denied")
+    raise AgentFSUnavailableError(
+        f"POST /kb/{name}/description {r.status_code}: {_err_message(r)}")
+
+
+def delete_kb_file(*, tenant: str, user_id: str, name: str,
+                   path: str) -> dict:
+    """Delete a single file from /knowledge/<name>/ via AgentFS DELETE."""
+    from urllib.parse import quote
+    ut, agent = derive_tokens(
+        tenant=tenant, user_id=user_id,
+        paths=[{"path": f"/knowledge/{name}", "mode": "write"}],
+        expires_in=60,
+    )
+    qs = quote(path, safe="")
+    try:
+        with _client() as c:
+            r = c.delete(f"/kb/{name}/file?path={qs}",
+                         headers=_headers(tenant, user_token=ut, agent_token=agent))
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 200:
+        return r.json() if r.text else {"deleted": path}
+    if r.status_code == 404:
+        raise FileNotFoundError(path)
+    if r.status_code == 403:
+        raise AgentFSForbiddenError("denied")
+    raise AgentFSUnavailableError(
+        f"DELETE /kb/{name}/file {r.status_code}: {_err_message(r)}")
+
+
 def read_kb_file(*, tenant: str, user_token: str, name: str,
                  path: str) -> bytes:
     """Download the raw bytes of a file from a KB."""
