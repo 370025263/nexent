@@ -273,18 +273,159 @@ def share_in(*, tenant: str, user_id: str) -> list[dict]:
     return r.json().get("shared", [])
 
 
-def kb_search(*, tenant: str, user_token: str, kb_names: list[str],
-              query: str, top_k: int = 5) -> dict:
+# ---------------------------------------------------------------------------
+# Internal helpers for the FUSE-redesign Phase 3 migration: each /kb/* helper
+# now composes one or more /fs/* POSIX-shape calls instead of hitting the
+# deleted RPC handler.  External signatures and return shapes preserved.
+# ---------------------------------------------------------------------------
+
+
+def _spawn_agent_with_user_token(tenant: str, user_token: str,
+                                  paths: list[dict],
+                                  expires_in: Optional[int] = 60) -> str:
+    """Spawn an agent_token directly from a user_token (no user_id required).
+    Used by helpers that already have a user_token cached and just need a
+    scoped agent_token for a /fs/write or /fs/delete call.
+    """
     try:
         with _client() as c:
-            r = c.post("/kb/search",
-                       headers=_headers(tenant, token=user_token),
-                       json={"kb_names": kb_names, "query": query, "top_k": top_k})
+            r = c.post("/token/spawn", headers=_headers(tenant, token=user_token),
+                       json={"paths": paths, "expires_in": expires_in})
     except httpx.HTTPError as e:
         raise AgentFSUnavailableError(str(e)) from e
+    if r.status_code == 403:
+        raise AgentFSForbiddenError(_err_message(r))
     if r.status_code != 200:
-        raise AgentFSUnavailableError(f"/kb/search {r.status_code}: {r.text}")
-    return r.json()
+        raise AgentFSUnavailableError(f"/token/spawn {r.status_code}: {_err_message(r)}")
+    return r.json()["agent_token"]
+
+
+def _kb_agent_headers(tenant: str, user_token: str, kb_name: str,
+                      mode: str = "write") -> dict:
+    """Build {X-Tenant, X-Token: <user>:<agent>} for a /fs/* call that needs
+    write scope on /knowledge/<kb_name>.
+    """
+    agent = _spawn_agent_with_user_token(
+        tenant, user_token,
+        [{"path": f"/knowledge/{kb_name}", "mode": mode}],
+    )
+    return _headers(tenant, user_token=user_token, agent_token=agent)
+
+
+# Cache (tenant, user_token) -> (agent_token, expires_at) so we don't spawn
+# a fresh agent_token for every read.
+_KB_READ_AGENT_CACHE: dict[tuple[str, str], tuple[str, float]] = {}
+_KB_READ_AGENT_TTL = 30  # short — agentfs default agent_token_ttl is 3600
+
+
+def _kb_read_headers(tenant: str, user_token: str) -> dict:
+    """Build read-scoped /knowledge headers from a bare user_token.
+
+    The /fs/* generic endpoints check ``claims.paths`` against the requested
+    vpath; a bare user_token has an empty whitelist, which would surface as
+    ENOENT (404) for any /knowledge read.  This helper transparently spawns
+    a /knowledge-read agent_token (with a short cache) so legacy /kb/* read
+    helpers — which only have a user_token — keep working unchanged.
+    """
+    now = time.time()
+    cached = _KB_READ_AGENT_CACHE.get((tenant, user_token))
+    if cached and cached[1] > now:
+        return _headers(tenant, user_token=user_token, agent_token=cached[0])
+    agent = _spawn_agent_with_user_token(
+        tenant, user_token,
+        [{"path": "/knowledge", "mode": "read"}],
+    )
+    _KB_READ_AGENT_CACHE[(tenant, user_token)] = (agent, now + _KB_READ_AGENT_TTL)
+    return _headers(tenant, user_token=user_token, agent_token=agent)
+
+
+def _fs_search_dotsearch(tenant: str, user_token: str,
+                         kb_names: list[str], query: str,
+                         *, timeout: float = 10.0) -> dict:
+    """4-step .search/<sid> POSIX flow that replaces the deleted /kb/search
+    RPC.  Returns the legacy {"query","total","hits"} shape.
+    """
+    import json as _json
+    import time as _time
+    # Need an agent_token scoped to /knowledge so KnowledgeRouter._compute_allow
+    # populates a non-empty whitelist; otherwise search returns 0 hits even
+    # when the user owns the KB.
+    agent = _spawn_agent_with_user_token(
+        tenant, user_token,
+        [{"path": "/knowledge", "mode": "read"}],
+    )
+    h = _headers(tenant, user_token=user_token, agent_token=agent)
+    try:
+        with _client() as c:
+            # 1. mint a session id
+            r = c.get("/fs/read", params={"path": "/.search/control"}, headers=h)
+            if r.status_code != 200:
+                raise AgentFSUnavailableError(
+                    f"/.search/control {r.status_code}: {_err_message(r)}")
+            sid = (r.json().get("content") or "").strip()
+            if not sid:
+                raise AgentFSUnavailableError(".search/control returned empty sid")
+            # 2. write .kb_names so KnowledgeRouter knows the scope
+            r = c.post("/fs/write", headers=h, json={
+                "path": f"/.search/{sid}/.kb_names",
+                "content": _json.dumps(list(kb_names)),
+            })
+            if r.status_code != 200:
+                raise AgentFSUnavailableError(
+                    f"/.search write kb_names {r.status_code}: {_err_message(r)}")
+            # 3. write the query — triggers async search
+            r = c.post("/fs/write", headers=h, json={
+                "path": f"/.search/{sid}/query",
+                "content": query,
+            })
+            if r.status_code != 200:
+                raise AgentFSUnavailableError(
+                    f"/.search write query {r.status_code}: {_err_message(r)}")
+            # 4. poll .status
+            deadline = _time.time() + timeout
+            status = "running"
+            while _time.time() < deadline:
+                r = c.get("/fs/read",
+                          params={"path": f"/.search/{sid}/.status"},
+                          headers=h)
+                if r.status_code != 200:
+                    break
+                status = (r.json().get("content") or "").strip()
+                if status in ("done", "error"):
+                    break
+                _time.sleep(0.05)
+            # 5. read result TSV and parse hits
+            r = c.get("/fs/read",
+                      params={"path": f"/.search/{sid}/result"},
+                      headers=h)
+            raw = (r.json().get("content") or "") if r.status_code == 200 else ""
+    except httpx.HTTPError as e:
+        raise AgentFSUnavailableError(str(e)) from e
+    hits = []
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\t", 2)
+        kb_path = parts[0] if parts else ""
+        score = float(parts[1]) if len(parts) >= 2 and parts[1] else 0.0
+        snippet = parts[2] if len(parts) >= 3 else ""
+        kb_name, _, rel = kb_path.partition("/")
+        hits.append({
+            "kb_name": kb_name, "path": rel,
+            "snippet": snippet, "score": score,
+            "char_start": 0, "char_end": 0,
+        })
+    return {"query": query, "total": len(hits), "hits": hits}
+
+
+def kb_search(*, tenant: str, user_token: str, kb_names: list[str],
+              query: str, top_k: int = 5) -> dict:
+    """Phase 3: composes the .search POSIX flow over /fs/* instead of
+    calling the deleted /kb/search RPC.  ``top_k`` is no longer honoured
+    server-side (the underlying KnowledgeRouter caps at top_k=5); callers
+    typically pass 5 anyway.  External shape preserved.
+    """
+    return _fs_search_dotsearch(tenant, user_token, kb_names, query)
 
 
 def kb_search_as_user(*, tenant: str, user_id: str, kb_names: list[str],
@@ -301,14 +442,47 @@ def kb_search_as_user(*, tenant: str, user_id: str, kb_names: list[str],
 
 
 def list_kbs(*, tenant: str, user_token: str) -> list[dict]:
+    """Phase 3: GET /fs/list /knowledge then GET /fs/read each <kb>/dir.yml.
+    Old shape preserved: list of {name, backend, description, file_count}.
+    """
+    import yaml as _yaml
+    headers = _kb_read_headers(tenant, user_token)
     try:
         with _client() as c:
-            r = c.get("/kb", headers=_headers(tenant, token=user_token))
+            r = c.get("/fs/list", params={"path": "/knowledge"},
+                      headers=headers)
+            if r.status_code == 404:
+                return []
+            if r.status_code != 200:
+                raise AgentFSUnavailableError(
+                    f"/fs/list /knowledge {r.status_code}: {_err_message(r)}")
+            entries = r.json().get("entries") or []
+            kbs: list[dict] = []
+            for e in entries:
+                name = e.get("name") or ""
+                if not e.get("is_dir") or not name or name.startswith("."):
+                    continue
+                # read dir.yml; skip dirs without one (not a KB)
+                rr = c.get("/fs/read",
+                           params={"path": f"/knowledge/{name}/dir.yml"},
+                           headers=headers)
+                if rr.status_code != 200:
+                    continue
+                try:
+                    parsed = _yaml.safe_load(rr.json().get("content", "")) or {}
+                except Exception:
+                    continue
+                if not isinstance(parsed, dict):
+                    continue
+                kbs.append({
+                    "name": parsed.get("name") or name,
+                    "backend": parsed.get("backend", ""),
+                    "description": parsed.get("description", ""),
+                    "file_count": int(parsed.get("file_count") or 0),
+                })
+            return kbs
     except httpx.HTTPError as e:
         raise AgentFSUnavailableError(str(e)) from e
-    if r.status_code != 200:
-        raise AgentFSUnavailableError(f"/kb {r.status_code}")
-    return r.json()["kbs"]
 
 
 def get_file_meta(*, tenant: str, user_token: str, paths: list[str]) -> list[dict]:
@@ -345,63 +519,153 @@ def create_kb(*, tenant: str, user_token: str, name: str,
               backend: Optional[str] = None,
               processing: Optional[dict] = None,
               tags: Optional[list] = None) -> dict:
-    """Create a KB in AgentFS. Raises ValueError on 409 conflict."""
-    body: dict = {"name": name}
-    if description is not None:
-        body["description"] = description
-    if backend is not None:
-        body["backend"] = backend
-    if processing is not None:
-        body["processing"] = processing
-    if tags is not None:
-        body["tags"] = tags
+    """Phase 3: POST /fs/write /knowledge/<name>/dir.yml.
+    The agentfs server intercepts dir.yml writes and triggers
+    KnowledgeRouter.create_kb() server-side.
+    """
+    import yaml as _yaml
+    import time as _time
+    if not name:
+        raise ValueError("name is required")
+    # The agentfs server's KB-create hook calls router.create_kb() which
+    # writes a canonical dir.yml — but then falls through to overwrite it
+    # with our payload.  So we have to send a *complete* dir.yml or the
+    # KnowledgeRouter will later fail to parse it (DirYml requires
+    # created_at, created_by, updated_at, file_count, total_size_bytes,
+    # backend).  Fill in safe defaults for fields the caller didn't pass.
+    now = int(_time.time())
+    dir_yml: dict = {
+        "schema_version": 1,
+        "name": name,
+        "description": description if description is not None else "",
+        "created_at": now,
+        "created_by": "",  # server overrides with claims.user_id in router.create_kb
+        "updated_at": now,
+        "file_count": 0,
+        "total_size_bytes": 0,
+        "backend": backend or "local",
+        "source_type": "agentfs",
+        "processing": processing,
+        "tags": list(tags or []),
+    }
+    content = _yaml.safe_dump(dir_yml, allow_unicode=True)
+    headers = _kb_agent_headers(tenant, user_token, name, mode="write")
     try:
         with _client() as c:
-            r = c.post("/kb", headers=_headers(tenant, user_token=user_token),
-                       json=body)
+            r = c.post("/fs/write", headers=headers, json={
+                "path": f"/knowledge/{name}/dir.yml", "content": content,
+            })
     except httpx.HTTPError as e:
         raise AgentFSUnavailableError(str(e)) from e
-    if r.status_code == 201:
-        return r.json()
+    if r.status_code in (200, 201):
+        # Synthesise the legacy 201 response shape for callers.
+        import time as _time
+        return {
+            "name": name,
+            "backend": backend or "local",
+            "path": f"/knowledge/{name}",
+            "created_at": int(_time.time()),
+            "created_by": "",  # server fills from claims; client doesn't see it
+            "file_count": 0,
+        }
     if r.status_code == 409:
         raise KbExistsError("kb exists")
     if r.status_code == 400:
         raise ValueError(_err_message(r))
-    raise AgentFSUnavailableError(f"POST /kb {r.status_code}: {_err_message(r)}")
+    raise AgentFSUnavailableError(
+        f"POST /fs/write dir.yml {r.status_code}: {_err_message(r)}")
 
 
 def get_kb_info(*, tenant: str, user_token: str, name: str) -> dict:
-    """Fetch metadata for a single KB. Raises FileNotFoundError on 404."""
+    """Phase 3: GET /fs/read /knowledge/<n>/dir.yml + optional _status.yml.
+    Raises FileNotFoundError on 404.  Server-side merge of global processing
+    defaults is gone — callers fall back to the dir.yml-stored ``processing``
+    or empty dict.
+    """
+    import yaml as _yaml
+    headers = _kb_read_headers(tenant, user_token)
     try:
         with _client() as c:
-            r = c.get(f"/kb/{name}",
-                      headers=_headers(tenant, user_token=user_token))
+            r = c.get("/fs/read",
+                      params={"path": f"/knowledge/{name}/dir.yml"},
+                      headers=headers)
+            if r.status_code == 404:
+                raise FileNotFoundError(name)
+            if r.status_code != 200:
+                raise AgentFSUnavailableError(
+                    f"GET /fs/read dir.yml {r.status_code}: {_err_message(r)}")
+            try:
+                d = _yaml.safe_load(r.json().get("content", "")) or {}
+            except Exception as exc:
+                raise AgentFSUnavailableError(f"invalid dir.yml: {exc}") from exc
+            if not isinstance(d, dict):
+                raise AgentFSUnavailableError("dir.yml is not a mapping")
+            # Optional _status.yml
+            status = None
+            try:
+                rs = c.get("/fs/read", params={
+                    "path": f"/knowledge/{name}/.agent_file_meta/_status.yml",
+                }, headers=headers)
+                if rs.status_code == 200:
+                    sy = _yaml.safe_load(rs.json().get("content", "")) or {}
+                    if isinstance(sy, dict):
+                        status = {
+                            "status": sy.get("status"),
+                            "progress": sy.get("progress"),
+                            "files_total": sy.get("files_total"),
+                            "files_done": sy.get("files_done"),
+                            "chunks_total": sy.get("chunks_total"),
+                            "chunks_embedded": sy.get("chunks_embedded"),
+                            "last_updated": sy.get("last_updated"),
+                            "error": sy.get("error"),
+                        }
+            except httpx.HTTPError:
+                pass
     except httpx.HTTPError as e:
         raise AgentFSUnavailableError(str(e)) from e
-    if r.status_code == 200:
-        return r.json()
-    if r.status_code == 404:
-        raise FileNotFoundError(name)
-    raise AgentFSUnavailableError(f"GET /kb/{name} {r.status_code}: {_err_message(r)}")
+    proc = d.get("processing") or {}
+    return {
+        "name": d.get("name") or name,
+        "description": d.get("description", ""),
+        "backend": d.get("backend", ""),
+        "created_at": d.get("created_at"),
+        "created_by": d.get("created_by", ""),
+        "updated_at": d.get("updated_at"),
+        "file_count": int(d.get("file_count") or 0),
+        "total_size_bytes": int(d.get("total_size_bytes") or 0),
+        "tags": d.get("tags") or [],
+        "processing": {
+            "chunk_size": proc.get("chunk_size", 512),
+            "chunk_overlap": proc.get("chunk_overlap", 50),
+            "enable_summary": proc.get("enable_summary", True),
+            "enable_outline": proc.get("enable_outline", True),
+        },
+        "status": status,
+    }
 
 
 def delete_kb(*, tenant: str, user_token: str, name: str,
               force: bool = True) -> None:
-    """Delete a KB. Raises AgentFSForbiddenError on 403, FileNotFoundError on 404."""
-    qs = "true" if force else "false"
+    """Phase 3: DELETE /fs/delete /knowledge/<n>.  ``force`` is no longer
+    a wire parameter — the agentfs server's KB delete hook always cascades
+    via KnowledgeRouter.delete_kb().
+    """
+    headers = _kb_agent_headers(tenant, user_token, name, mode="write")
     try:
         with _client() as c:
-            r = c.delete(f"/kb/{name}?force={qs}",
-                         headers=_headers(tenant, user_token=user_token))
+            r = c.delete("/fs/delete",
+                         params={"path": f"/knowledge/{name}"},
+                         headers=headers)
     except httpx.HTTPError as e:
         raise AgentFSUnavailableError(str(e)) from e
-    if r.status_code == 204:
+    if r.status_code == 200 or r.status_code == 204:
         return
     if r.status_code == 404:
         raise FileNotFoundError(name)
     if r.status_code == 403:
         raise AgentFSForbiddenError("not owner")
-    raise AgentFSUnavailableError(f"DELETE /kb/{name} {r.status_code}: {_err_message(r)}")
+    raise AgentFSUnavailableError(
+        f"DELETE /fs/delete /knowledge/{name} {r.status_code}: {_err_message(r)}")
 
 
 def sync_kb(*, tenant: str, user_token: str, name: str,
@@ -422,18 +686,49 @@ def sync_kb(*, tenant: str, user_token: str, name: str,
 
 
 def get_kb_status(*, tenant: str, user_token: str, name: str) -> dict:
-    """Poll processing status for a KB."""
+    """Phase 3: GET /fs/read /knowledge/<n>/.agent_file_meta/_status.yml."""
+    import yaml as _yaml
+    headers = _kb_read_headers(tenant, user_token)
     try:
         with _client() as c:
-            r = c.get(f"/kb/{name}/status",
-                      headers=_headers(tenant, user_token=user_token))
+            r = c.get("/fs/read", params={
+                "path": f"/knowledge/{name}/.agent_file_meta/_status.yml",
+            }, headers=headers)
+            if r.status_code == 404:
+                # Fresh KB with no processing yet — return a sane default.
+                # Verify the KB itself exists; if not, raise FileNotFoundError.
+                rk = c.get("/fs/read",
+                           params={"path": f"/knowledge/{name}/dir.yml"},
+                           headers=headers)
+                if rk.status_code == 404:
+                    raise FileNotFoundError(name)
+                return {
+                    "status": "pending", "progress": 0.0,
+                    "files_total": 0, "files_done": 0,
+                    "chunks_total": 0, "chunks_embedded": 0,
+                    "last_updated": 0, "error": None,
+                }
+            if r.status_code != 200:
+                raise AgentFSUnavailableError(
+                    f"GET /fs/read _status.yml {r.status_code}: {_err_message(r)}")
+            try:
+                sy = _yaml.safe_load(r.json().get("content", "")) or {}
+            except Exception as exc:
+                raise AgentFSUnavailableError(f"invalid _status.yml: {exc}") from exc
+            if not isinstance(sy, dict):
+                raise AgentFSUnavailableError("_status.yml is not a mapping")
     except httpx.HTTPError as e:
         raise AgentFSUnavailableError(str(e)) from e
-    if r.status_code == 200:
-        return r.json()
-    if r.status_code == 404:
-        raise FileNotFoundError(name)
-    raise AgentFSUnavailableError(f"GET /kb/{name}/status {r.status_code}: {_err_message(r)}")
+    return {
+        "status": sy.get("status", "pending"),
+        "progress": sy.get("progress", 0.0),
+        "files_total": sy.get("files_total", 0),
+        "files_done": sy.get("files_done", 0),
+        "chunks_total": sy.get("chunks_total", 0),
+        "chunks_embedded": sy.get("chunks_embedded", 0),
+        "last_updated": sy.get("last_updated", 0),
+        "error": sy.get("error"),
+    }
 
 
 def reprocess_kb_file(*, tenant: str, user_id: str, name: str,
@@ -500,24 +795,40 @@ def upload_kb_file(*, tenant: str, user_id: str, name: str,
 
 def list_kb_files(*, tenant: str, user_token: str, name: str,
                   path: str = "/") -> list[dict]:
-    """List files inside a KB directory. Returns a list of file entry dicts."""
-    from urllib.parse import quote
+    """Phase 3: GET /fs/list /knowledge/<n>/<path>.  Filters out the
+    KB-internal ``dir.yml`` and ``.agent_file_meta`` like the old endpoint.
+    Each entry gets a synthesised ``path`` field (relative to the KB root)
+    that some callers expect.
+    """
+    rel = (path or "/").lstrip("/")
+    target = f"/knowledge/{name}" + (f"/{rel}" if rel else "")
+    headers = _kb_read_headers(tenant, user_token)
     try:
         with _client() as c:
-            r = c.get(f"/kb/{name}/files?path={quote(path, safe='')}",
-                      headers=_headers(tenant, user_token=user_token))
+            r = c.get("/fs/list", params={"path": target},
+                      headers=headers)
     except httpx.HTTPError as e:
         raise AgentFSUnavailableError(str(e)) from e
-    if r.status_code == 200:
-        # AgentFS returns {"entries": [...]} — extract the list so callers
-        # always receive a flat list of dicts.
-        body = r.json()
-        if isinstance(body, dict):
-            return body.get("entries") or body.get("files") or []
-        return body or []
     if r.status_code == 404:
         raise FileNotFoundError(name)
-    raise AgentFSUnavailableError(f"GET /kb/{name}/files {r.status_code}: {_err_message(r)}")
+    if r.status_code != 200:
+        raise AgentFSUnavailableError(
+            f"GET /fs/list {target} {r.status_code}: {_err_message(r)}")
+    base_rel = rel.rstrip("/")
+    out: list[dict] = []
+    for e in r.json().get("entries") or []:
+        n = e.get("name") or ""
+        if not n or n == "dir.yml" or n == ".agent_file_meta":
+            continue
+        entry_path = f"{base_rel}/{n}" if base_rel else n
+        out.append({
+            "name": n,
+            "path": entry_path,
+            "is_dir": bool(e.get("is_dir")),
+            "size": int(e.get("size") or 0),
+            "mtime": int(e.get("mtime") or 0),
+        })
+    return out
 
 
 def list_kb_chunks(*, tenant: str, user_token: str, name: str,
@@ -617,7 +928,8 @@ def delete_kb_chunk(*, tenant: str, user_id: str, name: str,
 
 def update_kb_description(*, tenant: str, user_id: str, name: str,
                           description: str) -> dict:
-    """Overwrite dir.yml.description for a KB (used by auto-summary)."""
+    """Phase 3: POST /fs/write /knowledge/<n>/dir.yml.description (the
+    AfsFuse partial-write virtual path persists just that one field)."""
     ut, agent = derive_tokens(
         tenant=tenant, user_id=user_id,
         paths=[{"path": f"/knowledge/{name}", "mode": "write"}],
@@ -625,60 +937,74 @@ def update_kb_description(*, tenant: str, user_id: str, name: str,
     )
     try:
         with _client() as c:
-            r = c.post(f"/kb/{name}/description",
-                       headers=_headers(tenant, user_token=ut,
-                                        agent_token=agent),
-                       json={"description": description})
+            r = c.post("/fs/write",
+                       headers=_headers(tenant, user_token=ut, agent_token=agent),
+                       json={
+                           "path": f"/knowledge/{name}/dir.yml.description",
+                           "content": description,
+                       })
     except httpx.HTTPError as e:
         raise AgentFSUnavailableError(str(e)) from e
     if r.status_code == 200:
-        return r.json() if r.text else {"updated": True}
+        return {"updated": True, "description": description}
     if r.status_code == 404:
         raise FileNotFoundError(name)
     if r.status_code == 403:
         raise AgentFSForbiddenError("denied")
     raise AgentFSUnavailableError(
-        f"POST /kb/{name}/description {r.status_code}: {_err_message(r)}")
+        f"POST /fs/write dir.yml.description {r.status_code}: {_err_message(r)}")
 
 
 def delete_kb_file(*, tenant: str, user_id: str, name: str,
                    path: str) -> dict:
-    """Delete a single file from /knowledge/<name>/ via AgentFS DELETE."""
-    from urllib.parse import quote
+    """Phase 3: DELETE /fs/delete /knowledge/<n>/<path>."""
     ut, agent = derive_tokens(
         tenant=tenant, user_id=user_id,
         paths=[{"path": f"/knowledge/{name}", "mode": "write"}],
         expires_in=60,
     )
-    qs = quote(path, safe="")
+    target = f"/knowledge/{name}/{path.lstrip('/')}"
     try:
         with _client() as c:
-            r = c.delete(f"/kb/{name}/file?path={qs}",
+            r = c.delete("/fs/delete", params={"path": target},
                          headers=_headers(tenant, user_token=ut, agent_token=agent))
     except httpx.HTTPError as e:
         raise AgentFSUnavailableError(str(e)) from e
-    if r.status_code == 200:
-        return r.json() if r.text else {"deleted": path}
+    if r.status_code in (200, 204):
+        return {"deleted": path}
     if r.status_code == 404:
         raise FileNotFoundError(path)
     if r.status_code == 403:
         raise AgentFSForbiddenError("denied")
     raise AgentFSUnavailableError(
-        f"DELETE /kb/{name}/file {r.status_code}: {_err_message(r)}")
+        f"DELETE /fs/delete {target} {r.status_code}: {_err_message(r)}")
 
 
 def read_kb_file(*, tenant: str, user_token: str, name: str,
                  path: str) -> bytes:
-    """Download the raw bytes of a file from a KB."""
-    from urllib.parse import quote
+    """Phase 3: GET /fs/read /knowledge/<n>/<path>.
+
+    The new endpoint always returns ``{content: <utf-8-string>}`` because
+    /fs/read JSON-encodes the body.  For text files this matches the old
+    raw-bytes API after .encode().  For binary files (PDF, images) the
+    content goes through utf-8 decode-with-replacement, so binary fidelity
+    is lost — callers that previewed binaries via /kb/<n>/file should
+    fetch via /upload-side endpoints instead.
+    """
+    target = f"/knowledge/{name}/{path.lstrip('/')}"
+    headers = _kb_read_headers(tenant, user_token)
     try:
         with _client() as c:
-            r = c.get(f"/kb/{name}/file?path={quote(path, safe='')}",
-                      headers=_headers(tenant, user_token=user_token))
+            r = c.get("/fs/read", params={"path": target},
+                      headers=headers)
     except httpx.HTTPError as e:
         raise AgentFSUnavailableError(str(e)) from e
     if r.status_code == 200:
-        return r.content
+        try:
+            return (r.json().get("content") or "").encode("utf-8")
+        except Exception:
+            return r.content
     if r.status_code == 404:
         raise FileNotFoundError(path)
-    raise AgentFSUnavailableError(f"GET /kb/{name}/file {r.status_code}: {_err_message(r)}")
+    raise AgentFSUnavailableError(
+        f"GET /fs/read {target} {r.status_code}: {_err_message(r)}")
